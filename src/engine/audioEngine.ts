@@ -14,7 +14,7 @@ import { drumOffset } from './drumEngine';
 import { clamp, makeSoftClipCurve, setGainAt } from './fx/dspUtils';
 import { FxChainEngine } from './fx/fxChainEngine';
 import { humanizeChord } from './humanizer';
-import { melodyPhrase, noteLength } from './melodyEngine';
+import { arrange } from './roll';
 import { ModularPolySynth } from './synthEngine';
 import { resolveProgression } from './voiceLeading';
 
@@ -34,6 +34,7 @@ export interface StepAdvanceResult {
 export function advanceStepCursor(
   cursor: StepCursor,
   slotDurations: readonly number[],
+  quantum = 1,
 ): StepAdvanceResult {
   if (slotDurations.length === 0) {
     return {
@@ -49,7 +50,7 @@ export function advanceStepCursor(
     slotIndex = 0;
     beatsElapsed = 0;
   } else {
-    const currentDuration = Math.max(1, Math.round(slotDurations[slotIndex]));
+    const currentDuration = Math.max(0.25, slotDurations[slotIndex]);
     if (beatsElapsed >= currentDuration) {
       slotIndex = (slotIndex + 1) % slotDurations.length;
       beatsElapsed = 0;
@@ -57,8 +58,8 @@ export function advanceStepCursor(
   }
 
   const triggerSlotIndex = beatsElapsed === 0 ? slotIndex : null;
-  const activeDuration = Math.max(1, Math.round(slotDurations[slotIndex]));
-  const nextElapsed = beatsElapsed + 1;
+  const activeDuration = Math.max(0.25, slotDurations[slotIndex]);
+  const nextElapsed = beatsElapsed + quantum;
 
   const nextCursor: StepCursor =
     nextElapsed >= activeDuration
@@ -83,7 +84,7 @@ class AudioEngine {
   private kit?: DustyKit;
   private kitGeneration = 0;
   private step = 0;
-  private beatCursor: StepCursor = { slotIndex: 0, beatsElapsed: 0 };
+  private lastTickTime = 0;
   private liveHeldNotes = new Set<string>();
   private pendingLiveReleases = new Set<string>();
 
@@ -141,7 +142,12 @@ class AudioEngine {
 
   private transportEventId: number | null = null;
   private unsubscribeStore: (() => void) | null = null;
-  private stepCursor: StepCursor = { slotIndex: 0, beatsElapsed: 0 };
+  getRollBeat() {
+    const { playhead, isPlaying, bpm } = useLabStore.getState();
+    if (!isPlaying || playhead.beat === undefined) return 0;
+    const now = Tone.getContext().rawContext.currentTime;
+    return playhead.beat + clamp((now - this.lastTickTime) * bpm / 60, 0, 0.25);
+  }
 
   async ensureInitialized(): Promise<void> {
     if (this.initialized) return;
@@ -276,36 +282,30 @@ class AudioEngine {
     // Rebuild voicings on edits, not on the sixteenth-note audio clock.
     const resolve = () => {
       const state = useLabStore.getState();
-      return resolveProgression(state.slots, state.voiceLeading);
+      const chords = resolveProgression(state.slots, state.voiceLeading);
+      const events = arrange(chords, state.bpm, state.humanize, state);
+      const durations = chords.map(c => c.durationBeats);
+      let cursor: StepCursor = { slotIndex: 0, beatsElapsed: 0 };
+      return events.map(notes => {
+        const position = cursor;
+        cursor = advanceStepCursor(cursor, durations, 0.25).nextCursor;
+        return { notes, position };
+      });
     };
     let progression = resolve();
     this.transportEventId = Tone.getTransport().scheduleRepeat((time) => {
       const state = useLabStore.getState();
-      const step = this.step;
-      this.step = (step + 1) % 16;
-      let triggerSlotIndex: number | null = null;
-      if (step % 4 === 0) {
-        const advance = advanceStepCursor(
-          this.stepCursor,
-          state.slots.map((s) => s.beats),
-        );
-        triggerSlotIndex = advance.triggerSlotIndex;
-        this.beatCursor =
-          triggerSlotIndex === null
-            ? this.stepCursor
-            : { slotIndex: triggerSlotIndex, beatsElapsed: 0 };
-        this.stepCursor = advance.nextCursor;
-      }
-      const eighth =
-        this.beatCursor.beatsElapsed * 2 + Math.floor((step % 4) / 2);
+      const tick = this.step % progression.length;
+      this.step = (tick + 1) % progression.length;
+      const step = tick % 16;
+      const beat = tick / 4;
+      const { notes, position } = progression[tick];
+      const activeSlotIndex = position.slotIndex;
+      const eighth = Math.floor(position.beatsElapsed * 2);
       Tone.getDraw().schedule(() => {
         if (useLabStore.getState().isPlaying) {
-          useLabStore.setState({
-            playhead: { drum: step, melody: eighth },
-            ...(triggerSlotIndex === null
-              ? {}
-              : { activeSlotIndex: triggerSlotIndex }),
-          });
+          this.lastTickTime = time;
+          useLabStore.setState({ playhead: { drum: step, melody: eighth, beat }, activeSlotIndex });
         }
       }, time);
 
@@ -320,33 +320,12 @@ class AudioEngine {
             );
         }
       }
-      if (triggerSlotIndex === null && (!state.melody.enabled || step % 2))
-        return;
-      const chord = progression[this.beatCursor.slotIndex];
-      if (!chord) return;
-      if (chord.muted) return;
-      if (state.melody.enabled) {
-        const midi = melodyPhrase(chord, state.key, state.melody)[eighth];
-        if (midi != null) {
-          this.synths
-            .get('melody')
-            ?.triggerAttackRelease(midi, noteLength(state.bpm), time, 0.72);
-        }
-      }
-      if (triggerSlotIndex === null) return;
-
-      const events = humanizeChord(
-        chord,
-        triggerSlotIndex,
-        state.bpm,
-        state.humanize,
-      );
-      for (const ev of events) {
+      for (const ev of notes) {
         const triggerTime = time + ev.offsetSec;
         this.synths
           .get(ev.track)
           ?.triggerAttackRelease(
-            ev.note,
+            ev.midi,
             ev.durationSec,
             triggerTime,
             ev.velocity,
@@ -357,6 +336,9 @@ class AudioEngine {
     this.unsubscribeStore = useLabStore.subscribe((state, prevState) => {
       if (
         state.slots !== prevState.slots ||
+        state.key !== prevState.key || state.bpm !== prevState.bpm ||
+        state.customChordNotes !== prevState.customChordNotes ||
+        state.humanize !== prevState.humanize || state.melody !== prevState.melody ||
         state.voiceLeading !== prevState.voiceLeading
       )
         progression = resolve();
@@ -422,7 +404,6 @@ class AudioEngine {
     transport.stop();
     transport.position = 0;
     transport.bpm.value = state.bpm;
-    this.stepCursor = { slotIndex: 0, beatsElapsed: 0 };
     this.step = 0;
     for (const track of ['chords', 'melody', 'bass'] as const) {
       const synth = this.synths.get(track);
@@ -485,7 +466,7 @@ class AudioEngine {
       }
     }
 
-    this.stepCursor = { slotIndex: 0, beatsElapsed: 0 };
+    this.step = 0;
     const state = useLabStore.getState();
     state.setIsPlaying(false);
     state.setActiveSlotIndex(-1);
@@ -541,6 +522,17 @@ class AudioEngine {
     this.liveHeldNotes.clear();
     this.pendingLiveReleases.clear();
     this.synths.get('melody')?.releaseAll(Tone.now(), true);
+  }
+
+  async auditionNote(track: SynthTrackId, midi: number, velocity = 0.72): Promise<void> {
+    await this.ensureInitialized();
+    const state = useLabStore.getState();
+    const synth = this.synths.get(track);
+    synth?.restore();
+    this.fxEngine?.restore();
+    this.syncMix(state.mix, state.masterMix);
+    synth?.endPreview();
+    synth?.triggerAttackRelease(midi, 0.22, Tone.now(), velocity, 'preview');
   }
 
   async previewChord(slotId: string): Promise<void> {

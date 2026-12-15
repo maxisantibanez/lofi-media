@@ -40,6 +40,50 @@ describe('studio library', () => {
       project.state,
     );
   });
+  it('loads pre-roll v1 files and preserves fractional locks, recorded doubles and edited notes', () => {
+    const store = useLabStore.getState();
+    const legacy = makeProject(store, 'Old');
+    const { customChordNotes, ...old } = legacy.state;
+    expect(
+      parseProject(JSON.stringify({ ...legacy, state: old }))?.state
+        .customChordNotes,
+    ).toBeNull();
+    store.updateSlot(store.slots[0].id, {
+      beats: 3.5,
+      locked: true,
+      compPattern: 'double',
+    });
+    store.clearMelodyPhrases();
+    useLabStore.setState({
+      snap: 0.5,
+      keyboardRecordEnabled: true,
+      isPlaying: true,
+      playhead: { beat: 1.75, drum: 7, melody: 3 },
+    });
+    store.recordLiveMelodyStep(72);
+    store.recordLiveMelodyStep(76);
+    useLabStore.setState({ isPlaying: false, keyboardRecordEnabled: false });
+    const notes = useLabStore.getState().melody.notes!;
+    expect(notes.map((n) => n.startBeat)).toEqual([1.5, 1.5]);
+    store.setRoll('chords', notes);
+    const project = makeProject(useLabStore.getState(), 'Take');
+    const url = new URL(buildShareUrl(project.state));
+    expect(deserializeLabState(url.searchParams.get('p')!)).toEqual(
+      project.state,
+    );
+    expect(
+      parseProject(
+        JSON.stringify({
+          ...project,
+          state: {
+            ...project.state,
+            customChordNotes: [{ ...notes[0], startBeat: 0.3 }],
+          },
+        }),
+      ),
+    ).toBeNull();
+  });
+
   it('rejects corrupt, incomplete or incompatible projects and reads legacy sessions', () => {
     const project = makeProject(useLabStore.getState(), 'Test');
     const { synths, fxRack, ...legacy } = project.state;

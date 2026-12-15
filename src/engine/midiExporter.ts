@@ -3,13 +3,9 @@ import {
   channels,
   type HumanizeParams,
   type ResolvedChord,
-  type SerializedLabState,
 } from '../types/music';
 import { drumOffset, gm } from './drumEngine';
-import { melodyPhrase, noteLength } from './melodyEngine';
-import { humanizeProgression } from './humanizer';
-
-type Groove = Pick<SerializedLabState, 'melody' | 'drums' | 'key'>;
+import { arrange, type Groove } from './roll';
 
 export function buildMidi(
   chords: readonly ResolvedChord[],
@@ -34,36 +30,23 @@ export function buildMidi(
   bassTrack.name = 'Bass';
   bassTrack.channel = 1;
 
-  const events = humanizeProgression(chords, safeBpm, humanize);
-
-  for (const ev of events) {
-    const targetTrack = ev.track === 'bass' ? bassTrack : chordsTrack;
+  const beat = 60 / safeBpm;
+  const melodyTrack = groove?.melody.enabled ? midi.addTrack() : null;
+  if (melodyTrack) {
+    melodyTrack.name = 'Melody';
+    melodyTrack.channel = 2;
+  }
+  const parts = { chords: chordsTrack, bass: bassTrack, melody: melodyTrack };
+  for (const ev of arrange(chords, safeBpm, humanize, groove).flat()) {
+    const targetTrack = parts[ev.track]!;
     targetTrack.addNote({
       midi: ev.midi,
-      time: ev.timeSec,
+      time: ev.startBeat * beat + ev.offsetSec,
       duration: ev.durationSec,
       velocity: ev.velocity,
     });
   }
 
-  const beat = 60 / safeBpm;
-  if (groove?.melody.enabled) {
-    const track = midi.addTrack();
-    track.name = 'Melody';
-    track.channel = 2;
-    for (const chord of chords) {
-      if (chord.muted) continue;
-      melodyPhrase(chord, groove.key, groove.melody).forEach((note, i) => {
-        if (note !== null)
-          track.addNote({
-            midi: note,
-            time: (chord.startBeat + i / 2) * beat,
-            duration: noteLength(safeBpm),
-            velocity: 0.72,
-          });
-      });
-    }
-  }
   if (groove?.drums.enabled) {
     const track = midi.addTrack();
     track.name = 'Drums';

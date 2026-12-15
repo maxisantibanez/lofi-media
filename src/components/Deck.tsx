@@ -1,5 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
-import { Note } from 'tonal';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { audioEngine } from '../engine/audioEngine';
 import {
   MAX_KEYBOARD_OCTAVE,
@@ -8,13 +7,14 @@ import {
   type KeyboardScaleMode,
   type ScaleKeyMapping,
 } from '../engine/keyboardScale';
-import { melodyPhrase, melodyRange } from '../engine/melodyEngine';
+import { melodyPhrase } from '../engine/melodyEngine';
+import { FxRack } from './FxRack';
+import { PianoRoll } from './PianoRoll';
+import { Generator } from './Generator';
 import { InstrumentSelect } from './Library';
 import { resolveProgression } from '../engine/voiceLeading';
 import { useLabStore } from '../store/useLabStore';
-import {
-  type Melody,
-} from '../types/music';
+import { type Melody } from '../types/music';
 import { ChordEditor } from './ChordEditor';
 import { ChordGrid } from './ChordGrid';
 import { DrumDeck } from './DrumDeck';
@@ -23,18 +23,50 @@ import './deck.css';
 
 export function Deck() {
   const channel = useLabStore((s) => s.activeChannel);
+  const [roll, setRoll] = useState(false);
+  const modes = (
+    <div className="roll-modes" role="group" aria-label="Chord editor mode">
+      <button
+        className="key"
+        aria-pressed={!roll}
+        onClick={() => setRoll(false)}
+      >
+        Pads
+      </button>
+      <button className="key" aria-pressed={roll} onClick={() => setRoll(true)}>
+        Piano roll
+      </button>
+    </div>
+  );
   switch (channel) {
     case 'chords':
       return (
         <>
           <ChordEditor />
-          <ChordGrid><h2>Harmonic pads</h2></ChordGrid>
+          {roll ? (
+            <PianoRoll track="chords">{modes}</PianoRoll>
+          ) : (
+            <>
+              <ChordGrid>
+                {modes}
+                <Generator />
+              </ChordGrid>
+              <FxRack />
+            </>
+          )}
         </>
       );
     case 'melody':
       return <MelodyDeck />;
     case 'drums':
-      return <DrumDeck><h2>Step sequencer</h2></DrumDeck>;
+      return (
+        <>
+          <DrumDeck>
+            <h2>Step sequencer</h2>
+          </DrumDeck>
+          <FxRack />
+        </>
+      );
     default:
       return null;
   }
@@ -76,18 +108,13 @@ function MelodyDeck() {
   const keyboardBaseOctave = useLabStore((s) => s.keyboardBaseOctave);
   const keyboardRecordEnabled = useLabStore((s) => s.keyboardRecordEnabled);
   const activeLiveKeyCodes = useLabStore((s) => s.activeLiveKeyCodes);
-  const lastLiveNote = useLabStore((s) => s.lastLiveNote);
+  const [keys, setKeys] = useState(false);
   const activePadBank = useLabStore((s) => s.activePadBank);
 
   const index = slots.findIndex((slot) => slot.id === id);
   const safeIndex = index >= 0 ? index : 0;
   const activeSlot = slots[safeIndex];
   const activeId = activeSlot?.id ?? id;
-  const cursor = useLabStore((s) =>
-    s.melody.enabled && s.slots[s.activeSlotIndex]?.id === activeId
-      ? s.playhead.melody
-      : -1,
-  );
   const {
     setMelody,
     selectSlot,
@@ -121,8 +148,7 @@ function MelodyDeck() {
   }, [setLiveKeyActive]);
 
   const scaleLayout = useMemo(
-    () =>
-      buildKeyboardScaleMap(key, keyboardScaleMode, keyboardBaseOctave),
+    () => buildKeyboardScaleMap(key, keyboardScaleMode, keyboardBaseOctave),
     [key, keyboardScaleMode, keyboardBaseOctave],
   );
 
@@ -172,7 +198,6 @@ function MelodyDeck() {
     audioEngine.triggerLiveMelodyRelease(held.note);
   };
 
-
   return (
     <>
       <section className="panel editor module melody-panel">
@@ -215,7 +240,7 @@ function MelodyDeck() {
               <div className="fields">
                 <label>
                   Instrument
-                  <InstrumentSelect track="melody" label="Instrument"/>
+                  <InstrumentSelect track="melody" label="Instrument" />
                 </label>
               </div>
               <div className="fields">
@@ -349,77 +374,49 @@ function MelodyDeck() {
         </div>
       </section>
 
-      <section className="pads">
-        <div className="rail">
-          <h2>Melody steps</h2>
-          <small>
-            {lastLiveNote
-              ? `${lastLiveNote.keycap} → ${lastLiveNote.note} · DEG ${lastLiveNote.degree}`
-              : keyboardPlayEnabled
-                ? `KEY PLAY · ${key} ${keyboardScaleMode.toUpperCase()}`
-                : `${chord.symbol} / ${chord.muted ? 'Muted' : '1/8 steps'}`}
-          </small>
-        </div>
-        <div className="sequence notes" data-long={phrase.length > 8}>
-          {phrase.map((note, i) => (
-            <label
-              key={i}
-              data-current={cursor === i}
-              data-note={note !== null}
-            >
-              {String(i + 1).padStart(2, '0')}
-              <select
-                aria-label={'Note ' + (i + 1)}
-                value={note ?? ''}
-                onChange={(e) => {
-                  const next = phrase.slice();
-                  next[i] = e.target.value ? Number(e.target.value) : null;
-                  setMelody({ phrases: save(next) });
-                }}
-              >
-                <option value="">Rest</option>
-                {note !== null && !melodyRange.includes(note) && (
-                  <option value={note}>{Note.fromMidi(note)}</option>
-                )}
-                {melodyRange.map((midi) => (
-                  <option key={midi} value={midi}>
-                    {Note.fromMidi(midi)}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ))}
-        </div>
-
-        <div className="mini-keys" aria-label="Scale mini-keyboard">
-          <div
-            className="mini-keys-legend"
-            title="3-row scale mapping: Z-. / A-L / Q-P"
+      <section className="roll-deck">
+        <PianoRoll track="melody">
+          <h2>Piano roll</h2>
+          <button
+            className="key"
+            aria-pressed={keys}
+            onClick={() => setKeys(!keys)}
           >
-            <span>{key}</span>
-            <small>
-              Z-. {keyboardBaseOctave} · A-L {keyboardBaseOctave + 1} · Q-P{' '}
-              {keyboardBaseOctave + 2}
-            </small>
-          </div>
-          {scaleLayout.middleRow.map((mapping) => (
-            <button
-              key={mapping.code}
-              type="button"
-              className="mini-key"
-              data-root={mapping.isRoot}
-              data-guide={mapping.isGuide}
-              data-active={activeLiveKeyCodes.includes(mapping.code)}
-              aria-label={`${mapping.keycap} ${mapping.note}`}
-              onPointerDown={(e) => handleMiniKeyDown(e, mapping)}
-              onPointerUp={handleMiniKeyRelease}
-              onPointerCancel={handleMiniKeyRelease}
+            Mini keys
+          </button>
+        </PianoRoll>
+
+        {keys && (
+          <div className="mini-keys" aria-label="Scale mini-keyboard">
+            <div
+              className="mini-keys-legend"
+              title="3-row scale mapping: Z-. / A-L / Q-P"
             >
-              <kbd>{mapping.keycap}</kbd>
-              <strong>{mapping.note}</strong>
-            </button>
-          ))}
-        </div>
+              <span>{key}</span>
+              <small>
+                Z-. {keyboardBaseOctave} · A-L {keyboardBaseOctave + 1} · Q-P{' '}
+                {keyboardBaseOctave + 2}
+              </small>
+            </div>
+            {scaleLayout.middleRow.map((mapping) => (
+              <button
+                key={mapping.code}
+                type="button"
+                className="mini-key"
+                data-root={mapping.isRoot}
+                data-guide={mapping.isGuide}
+                data-active={activeLiveKeyCodes.includes(mapping.code)}
+                aria-label={`${mapping.keycap} ${mapping.note}`}
+                onPointerDown={(e) => handleMiniKeyDown(e, mapping)}
+                onPointerUp={handleMiniKeyRelease}
+                onPointerCancel={handleMiniKeyRelease}
+              >
+                <kbd>{mapping.keycap}</kbd>
+                <strong>{mapping.note}</strong>
+              </button>
+            ))}
+          </div>
+        )}
       </section>
     </>
   );

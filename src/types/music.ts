@@ -2,6 +2,8 @@ import type { FxRackState } from './fx';
 import type { SynthState } from './synth';
 
 export interface ChordSlot {
+  readonly locked?: boolean;
+  readonly compPattern?: 'hold' | 'push' | 'double' | 'syncopated';
   readonly id: string;
   readonly symbol: string;
   readonly beats: number;
@@ -25,6 +27,7 @@ export interface FxParams {
 }
 
 export interface ResolvedChord {
+  readonly compPattern?: ChordSlot['compPattern'];
   readonly slotId: string;
   readonly symbol: string;
   readonly root: string;
@@ -68,7 +71,17 @@ export type MelodyInstrumentId =
   | 'vhs-synth'
   | 'wurli-lead';
 
+export interface PianoRollNote {
+  id: string;
+  midi: number;
+  startBeat: number;
+  durationBeats: number;
+  velocity: number;
+  voice?: 'chords' | 'bass';
+}
+
 export interface Melody {
+  notes?: PianoRollNote[];
   enabled: boolean;
   instrument: MelodyInstrumentId;
   density: number;
@@ -101,6 +114,7 @@ export interface MasterMix {
 export type Mixer = Record<Track, ChannelStripMix>;
 
 export interface SerializedLabState {
+  readonly customChordNotes?: PianoRollNote[] | null;
   readonly melody: Melody;
   readonly drums: Drums;
   readonly mix: Mixer;

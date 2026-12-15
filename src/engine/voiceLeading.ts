@@ -48,6 +48,8 @@ const JAZZ_QUALITY_INTERVALS: Record<string, readonly string[]> = {
   sus4: ['1P', '4P', '5P'],
   '7sus4': ['1P', '4P', '5P', '7m'],
   '6': ['1P', '3M', '5P', '6M'],
+  '6/9': ['1P', '3M', '5P', '6M', '9M'],
+  add9: ['1P', '3M', '5P', '9M'],
   m6: ['1P', '3m', '5P', '6M'],
 };
 
@@ -102,7 +104,7 @@ function deduplicateChromas(
 
 export function parseChordSymbol(symbol: string): ParsedChord {
   const trimmed = symbol.trim();
-  const slashIndex = trimmed.indexOf('/');
+  const slashIndex = trimmed.search(/\/[A-Ga-g][#b]?$/);
   const chordPartRaw = slashIndex >= 0 ? trimmed.slice(0, slashIndex) : trimmed;
   const slashBassRaw = slashIndex >= 0 ? trimmed.slice(slashIndex + 1).trim() : '';
 
@@ -317,7 +319,7 @@ export function resolveProgression(
 
   for (const slot of slots) {
     const parsed = parseChordSymbol(slot.symbol);
-    const durationBeats = Math.max(0.5, slot.beats);
+    const durationBeats = Math.max(0.25, Math.round(slot.beats * 4) / 4);
     let chosenVoicing: number[];
 
     if (!enableVoiceLeading) {
@@ -374,6 +376,7 @@ export function resolveProgression(
       startBeat: currentBeat,
       durationBeats,
       muted: slot.muted,
+      compPattern: slot.compPattern,
     });
 
     currentBeat += durationBeats;

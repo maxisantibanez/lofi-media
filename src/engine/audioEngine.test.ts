@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useLabStore } from '../store/useLabStore';
+import { ModularPolySynth } from './synthEngine';
 
 const mockState = vi.hoisted(() => ({
+  tick: (_time: number) => {},
   limiterThresholds: [] as number[],
   noiseInstances: [] as Array<{
     type: string;
@@ -149,7 +151,10 @@ vi.mock('tone', () => {
     start: vi.fn(),
     stop: vi.fn(),
     clear: vi.fn(),
-    scheduleRepeat: vi.fn(() => 1),
+    scheduleRepeat: vi.fn((tick: (time: number) => void) => {
+      mockState.tick = tick;
+      return 1;
+    }),
   };
 
   return {
@@ -287,6 +292,50 @@ describe('audioEngine audit', () => {
     audioEngine.dispose();
   });
 
+  it('schedules 3.5 + 0.5 beats, manual bass and polyphonic 16ths on the same clock', async () => {
+    const store = useLabStore.getState();
+    const slots = store.slots
+      .slice(0, 2)
+      .map((s, i) => ({ ...s, beats: i ? 0.5 : 3.5 }));
+    useLabStore.setState({
+      slots,
+      bpm: 120,
+      humanize: { ...store.humanize, strumMs: 0, timingJitterMs: 0, swing: 0 },
+    });
+    const play = vi.spyOn(ModularPolySynth.prototype, 'triggerAttackRelease');
+    try {
+      await audioEngine.start();
+      for (let i = 0; i < 14; i++) mockState.tick(10 + i / 8);
+      expect(useLabStore.getState().activeSlotIndex).toBe(0);
+      play.mockClear();
+      mockState.tick(11.75);
+      expect(useLabStore.getState().activeSlotIndex).toBe(1);
+      expect(play.mock.calls.length).toBeGreaterThan(2);
+      expect(play.mock.calls.every((c) => c[2] === 11.75)).toBe(true);
+      const note = {
+        id: 'x',
+        midi: 40,
+        startBeat: 3.75,
+        durationBeats: 0.25,
+        velocity: 0.64,
+      };
+      store.setRoll('chords', [note]);
+      store.setRoll('melody', [
+        { ...note, midi: 69 },
+        { ...note, id: 'y', midi: 72 },
+      ]);
+      play.mockClear();
+      mockState.tick(11.875);
+      expect(play.mock.calls).toEqual(
+        [40, 69, 72].map((m) => [m, 0.125, 11.875, 0.64]),
+      );
+      mockState.tick(12);
+      expect(useLabStore.getState().playhead.beat).toBe(0);
+    } finally {
+      play.mockRestore();
+    }
+  });
+
   it('schedules mixed pad durations [2, 4, 1, 2] accurately without drift', () => {
     const durations = [2, 4, 1, 2];
     let cursor: StepCursor = { slotIndex: 0, beatsElapsed: 0 };
@@ -330,7 +379,9 @@ describe('audioEngine audit', () => {
     expect(mockState.limiterThresholds).toContain(-1);
     expect(mockState.analyserConnections).toContain(mockState.destinationMock);
     expect(mockState.noiseInstances).toHaveLength(2);
-    expect(mockState.noiseInstances.every((n) => n.state === 'started')).toBe(true);
+    expect(mockState.noiseInstances.every((n) => n.state === 'started')).toBe(
+      true,
+    );
 
     audioEngine.stop();
 

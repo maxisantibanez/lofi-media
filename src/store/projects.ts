@@ -38,7 +38,7 @@ export function parseProject(text: string): Project | null {
     )
       return null;
     const state = readLabState(file.state);
-    if (!state || !matchesNormalized(file.state, state)) return null;
+    if (!state || !matchesNormalized({ customChordNotes: null, ...file.state }, state)) return null;
     return { version: 1, name: file.name, savedAt: file.savedAt, state };
   } catch {
     return null;

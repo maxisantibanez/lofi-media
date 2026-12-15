@@ -4,7 +4,7 @@ import { CHANNEL_VIEWS, STUDIO_CHANNELS, useLabStore } from '../store/useLabStor
 import { FX_BUS_IDS } from '../types/fx';
 import { tracks } from '../types/music';
 
-const mainLabels = { chords: 'PADS', melody: 'KEY PLAY', drums: 'STEPS & KIT' };
+const mainLabels = { chords: 'PADS / ROLL', melody: 'KEY PLAY', drums: 'STEPS & KIT' };
 
 export function ViewBar() {
   const channel = useLabStore((s) => s.activeChannel);

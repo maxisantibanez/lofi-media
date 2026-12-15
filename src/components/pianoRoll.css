@@ -1,0 +1,271 @@
+.roll,
+.roll-deck {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.roll-deck,
+.console > .roll {
+  height: clamp(330px, calc(100svh - 545px), 420px);
+}
+.roll-deck {
+  display: flex;
+  flex-direction: column;
+}
+.roll-deck .roll {
+  flex: 1;
+  min-height: 0;
+}
+.roll {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 12px;
+}
+.roll .rail {
+  flex-wrap: wrap;
+}
+.roll .key[aria-pressed='true'],
+.roll-modes .key[aria-pressed='true'] {
+  color: #94eddf;
+  background: linear-gradient(#233e40, #172629);
+  border-color: #447977;
+  box-shadow: var(--groove);
+}
+.roll-modes {
+  display: flex;
+  gap: 3px;
+  margin-right: auto;
+}
+.pads .roll-modes {
+  margin-right: 0;
+}
+.roll label,
+.generator label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink);
+  font: 600 10px Jet;
+  text-transform: uppercase;
+}
+.roll input,
+.generator input {
+  accent-color: var(--led);
+  min-width: 0;
+}
+.roll input {
+  width: 88px;
+}
+.roll em {
+  min-width: 3ch;
+}
+.roll select,
+.steps select,
+.generator select,
+.generator input.well {
+  color: var(--paper);
+  background: #16191d;
+  border-radius: 4px;
+  padding: 4px 8px;
+  height: 28px;
+  font: 600 11px Jet;
+  min-width: 0;
+}
+.editor .steps {
+  grid-template-columns: 0.8fr 1.15fr 1fr;
+  gap: 10px;
+}
+.steps select {
+  width: 100%;
+  padding-inline: 5px;
+}
+.roll-pane {
+  overflow: auto;
+  overscroll-behavior: contain;
+  flex: 1;
+  background: #101316;
+  border-radius: 5px;
+  border: 2px solid #111316;
+  scrollbar-width: thin;
+  scrollbar-color: #596367 #111;
+}
+.roll-bed {
+  position: relative;
+  display: grid;
+  grid-template-columns: 48px auto;
+}
+.roll-rule {
+  grid-column: 1/-1;
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  height: 25px;
+  background: #14171a;
+}
+.roll-rule strong,
+.roll-rule button {
+  font: 600 10px Jet;
+  color: #ffad72;
+  text-align: left;
+  padding: 0 6px;
+  border-right: 1px solid #717478;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.roll-rule strong {
+  width: 48px;
+  position: sticky;
+  left: 0;
+  display: grid;
+  place-items: center;
+  background: #262b2f;
+  font-size: 8px;
+  padding: 0;
+  color: #f1f4ed;
+}
+.roll-keys {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: #222;
+}
+.roll-keys button {
+  display: block;
+  width: 100%;
+  color: #27282a;
+  background: linear-gradient(90deg, #aaa9a5, #e4e1d9);
+  text-align: right;
+  padding-right: 6px;
+  border-bottom: 1px solid #555;
+  font: 700 9px Jet;
+}
+.roll-keys [data-black='true'] {
+  color: #adb8bf;
+  background: linear-gradient(90deg, #36393f, #131518 87%, #4a4c4f);
+}
+.roll-keys [data-tonic='true'] {
+  border-left: 4px solid #fc934f;
+}
+.roll-keys button:active,
+.roll-keys button:hover {
+  background: var(--led);
+  color: #181818;
+}
+.roll-grid {
+  display: block;
+  max-width: none;
+  cursor: crosshair;
+  user-select: none;
+}
+.roll-grid g {
+  cursor: grab;
+}
+.roll-grid text {
+  font: 700 9px Jet;
+  fill: #10221e;
+  pointer-events: none;
+}
+.roll-grid .ghost {
+  fill: #ffb47f;
+  opacity: 0.24;
+  pointer-events: none;
+}
+.roll-head {
+  position: absolute;
+  width: 2px;
+  background: #ff994f;
+  box-shadow: 0 0 6px #ff9148;
+  bottom: 0;
+  pointer-events: none;
+}
+.pad > div .pad-lock {
+  font: 700 9px Jet;
+}
+.rail .key.generate,
+.generator .generate {
+  background: linear-gradient(#ffb566, #f5833a);
+  color: #261609;
+  border-color: #161717;
+}
+.generator {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(440px, 92vw);
+  padding: 0;
+  color: var(--paper);
+  background: linear-gradient(145deg, #36393f, #222328);
+  border: 1px solid #595b62;
+  border-radius: 12px;
+}
+.generator:not([open]) {
+  display: none;
+}
+.generator::backdrop {
+  background: #08090bc9;
+}
+.generator form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px 12px;
+  padding: 20px;
+  align-items: end;
+}
+.generator form > .rail,
+.generator p,
+.generator .generate {
+  grid-column: 1/-1;
+}
+.generator label {
+  display: grid;
+  gap: 7px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.generator .generate {
+  height: 36px;
+}
+.generator p {
+  color: #ffbb84;
+  font-size: 11px;
+}
+@media (max-width: 1099px) {
+  .pads .rail {
+    flex-wrap: wrap;
+  }
+  .roll-deck,
+  .console > .roll {
+    height: 480px;
+  }
+}
+@media (max-width: 680px) {
+  #root:has(.roll, .roll-modes) {
+    height: 100dvh;
+    min-height: 0;
+    overflow-y: auto;
+    align-items: start;
+  }
+  .roll .rail {
+    gap: 6px;
+  }
+  .roll .rail .key {
+    height: 30px;
+    padding: 0 6px;
+  }
+  .roll {
+    padding: 8px;
+  }
+  .pad > div button {
+    width: 24px;
+  }
+  .pad > div .pad-lock {
+    width: 30px;
+  }
+  .pads .rail:has(.roll-modes) h2::before {
+    display: none;
+  }
+  .editor .steps {
+    gap: 5px;
+  }
+}

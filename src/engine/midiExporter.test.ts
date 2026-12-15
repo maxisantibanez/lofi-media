@@ -7,6 +7,53 @@ import { defaultMelody } from './melodyEngine';
 import { defaultDrums, patterns } from './drumEngine';
 
 describe('midiExporter', () => {
+  it('exports exact sixteenth ticks, durations and velocities for manual chords and melody', () => {
+    const chords = resolveProgression(
+      PRESETS[0].slots
+        .slice(0, 2)
+        .map((s, i) => ({ ...s, beats: i ? 0.5 : 3.5 })),
+      true,
+    );
+    const feel = {
+      ...DEFAULT_HUMANIZE,
+      strumMs: 0,
+      timingJitterMs: 0,
+      swing: 0,
+    };
+    const plain = new Midi(exportMidiBytes(chords, 120, feel));
+    expect(plain.tracks[1].notes[1].ticks).toBe(3.5 * plain.header.ppq);
+    const note = {
+      id: 'a',
+      midi: 63,
+      velocity: 0.63,
+      startBeat: 3.75,
+      durationBeats: 0.25,
+    };
+    const file = new Midi(
+      exportMidiBytes(chords, 120, DEFAULT_HUMANIZE, {
+        key: 'C Major',
+        drums: { ...defaultDrums, enabled: true },
+        melody: {
+          ...defaultMelody,
+          enabled: true,
+          notes: [
+            { ...note, midi: 72 },
+            { ...note, id: 'b', midi: 76 },
+          ],
+        },
+        customChordNotes: [note, { ...note, id: 'b', midi: 42 }],
+      }),
+    );
+    expect(file.tracks.map((t) => t.channel)).toEqual([0, 1, 2, 9]);
+    expect(
+      file.tracks.slice(0, 3).map((t) => t.notes.map((n) => n.midi)),
+    ).toEqual([[63], [42], [72, 76]]);
+    for (const n of file.tracks.slice(0, 3).flatMap((t) => t.notes)) {
+      expect(n.ticks).toBe(file.header.ppq * 3.75);
+      expect(n.durationTicks).toBe(file.header.ppq / 4);
+      expect(n.velocity).toBeCloseTo(0.63, 1);
+    }
+  });
   it('round-trips melody edits and the GM kit with swing and layback on channel 10', () => {
     const chords = resolveProgression(PRESETS[0].slots, true);
     const melody = {

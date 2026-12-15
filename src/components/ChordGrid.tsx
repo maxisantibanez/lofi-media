@@ -17,6 +17,7 @@ export const ChordGrid: React.FC<React.PropsWithChildren> = ({ children }) => {
 
   const selectSlot = useLabStore((s) => s.selectSlot);
   const toggleMuteSlot = useLabStore((s) => s.toggleMuteSlot);
+  const updateSlot = useLabStore((s) => s.updateSlot);
   const addSlot = useLabStore((s) => s.addSlot);
   const duplicateProgression = useLabStore((s) => s.duplicateProgression);
   const setActivePadBank = useLabStore((s) => s.setActivePadBank);
@@ -150,6 +151,10 @@ export const ChordGrid: React.FC<React.PropsWithChildren> = ({ children }) => {
                 <span>{chord?.voicingNotes.join(' ')}</span>
               </button>
               <div>
+                <button type="button" className="pad-lock" aria-label={`Lock pad ${index + 1}`}
+                  aria-pressed={!!slot.locked} onClick={() => updateSlot(slot.id, { locked: !slot.locked })}>
+                  LOCK
+                </button>
                 <button
                   type="button"
                   aria-label={'Audition pad ' + (index + 1)}

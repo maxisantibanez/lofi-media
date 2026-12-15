@@ -1,6 +1,5 @@
 import { useEffect } from 'react';
 import { Deck, MidiLabel } from './components/Deck';
-import { FxRack } from './components/FxRack';
 import { KeyboardPlayController } from './components/KeyboardPlayController';
 import { MixView } from './components/MixView';
 import { Oscilloscope } from './components/Oscilloscope';
@@ -59,12 +58,7 @@ export function App() {
       <TransportBar />
       <ViewBar />
       <Oscilloscope active={showDeck} />
-      {showDeck && (
-        <>
-          <Deck />
-          <FxRack />
-        </>
-      )}
+      {showDeck && <Deck key={channel} />}
       {view === 'synth' && (channel === 'chords' || channel === 'bass' || channel === 'melody') &&
         <SynthView key={channel} track={channel} />}
       {view === 'fx' && channel !== 'mix' && <FxRackView key={channel} selectedBus={channel} />}

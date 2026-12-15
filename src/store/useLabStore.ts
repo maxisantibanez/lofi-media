@@ -22,7 +22,12 @@ import {
   clampKeyboardOctave,
   type KeyboardScaleMode,
 } from '../engine/keyboardScale';
-import { defaultMelody, melodyPhrase, reroll } from '../engine/melodyEngine';
+import { defaultMelody, reroll } from '../engine/melodyEngine';
+import { containsBeat, melodyNotes } from '../engine/roll';
+import {
+  generateProgression,
+  type GeneratorSettings,
+} from '../engine/chordGenerator';
 import { isMelodyInstrumentId } from '../engine/melodyInstruments';
 import { resolveProgression } from '../engine/voiceLeading';
 import {
@@ -37,6 +42,7 @@ import {
   channels,
   tracks,
   type ChordSlot,
+  type PianoRollNote,
   type Drums,
   type FxParams,
   type HumanizeParams,
@@ -81,6 +87,9 @@ export interface LiveNoteInfo {
 }
 
 export interface LabState extends SerializedLabState {
+  snap: 1 | 0.5 | 0.25;
+  generate: (settings: GeneratorSettings) => void;
+  setRoll: (track: 'chords' | 'melody', notes: PianoRollNote[] | null) => void;
   setMelody: (patch: Partial<Melody>) => void;
   reroll: () => void;
   setDrums: (patch: Partial<Drums>) => void;
@@ -144,7 +153,7 @@ export interface LabState extends SerializedLabState {
   setFollowBank: (follow: boolean) => void;
   duplicateProgression: () => void;
   duplicatePad: (slotId: string) => void;
-  playhead: { drum: number; melody: number };
+  playhead: { drum: number; melody: number; beat?: number };
   sampleNames: Partial<Record<(typeof channels)[number], string>>;
   readonly selectedSlotId: string;
   readonly activeSlotIndex: number;
@@ -383,6 +392,7 @@ function presetToInitialState(preset: Preset): SerializedLabState {
   const fx: FxParams = { ...DEFAULT_FX, ...(preset.fx ?? {}) };
   return {
     melody: defaultMelody,
+    customChordNotes: null,
     drums: defaultDrums,
     mix: cloneMix(defaultMix),
     masterMix: { ...defaultMasterMix },
@@ -425,6 +435,7 @@ export function extractSerializableState(
 ): SerializedLabState {
   return {
     melody: state.melody,
+    customChordNotes: state.customChordNotes ?? null,
     drums: state.drums,
     mix: cloneMix(state.mix),
     masterMix: { ...state.masterMix },
@@ -445,6 +456,39 @@ export function serializeLabState(state: SerializedLabState): string {
   const json = JSON.stringify(payload);
   const bytes = new TextEncoder().encode(json);
   return toBase64Url(bytes);
+}
+
+function validNotes(value: unknown): value is PianoRollNote[] {
+  if (!Array.isArray(value) || value.length > 4096) return false;
+  const ids = new Set<string>();
+  return value.every((n) => {
+    if (
+      !n ||
+      typeof n.id !== 'string' ||
+      !n.id ||
+      n.id.length > 160 ||
+      ids.has(n.id)
+    )
+      return false;
+    ids.add(n.id);
+    return (
+      Number.isInteger(n.midi) &&
+      n.midi >= 0 &&
+      n.midi <= 127 &&
+      typeof n.startBeat === 'number' &&
+      Number.isInteger(n.startBeat * 4) &&
+      n.startBeat >= 0 &&
+      n.startBeat < 256 &&
+      typeof n.durationBeats === 'number' &&
+      Number.isInteger(n.durationBeats * 4) &&
+      n.durationBeats > 0 &&
+      n.durationBeats <= 256 &&
+      typeof n.velocity === 'number' &&
+      n.velocity > 0 &&
+      n.velocity <= 1 &&
+      (n.voice === undefined || n.voice === 'chords' || n.voice === 'bass')
+    );
+  });
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -591,14 +635,18 @@ function readGroove(
       return null;
     phrases[id] = notes;
   }
+  if (m.notes !== undefined && !validNotes(m.notes)) return null;
   const melody: Melody = {
+    ...(m.notes !== undefined ? { notes: m.notes } : {}),
     enabled: m.enabled,
     instrument,
     seed: m.seed >>> 0,
     density: clamp(m.density, 0, 1),
     style: m.style,
     phrases,
-    lockedSlots: m.lockedSlots.filter((id) => Object.hasOwn(phrases, id)),
+    lockedSlots: m.lockedSlots.filter((id) =>
+      slots.some((slot) => slot.id === id),
+    ),
   };
   const pattern = { ...defaultDrums.pattern };
   for (const ch of channels) {
@@ -701,7 +749,13 @@ export function readLabState(parsed: unknown): SerializedLabState | null {
         typeof rawSlot.symbol !== 'string' ||
         typeof rawSlot.beats !== 'number' ||
         typeof rawSlot.octaveOffset !== 'number' ||
-        typeof rawSlot.muted !== 'boolean'
+        typeof rawSlot.muted !== 'boolean' ||
+        (rawSlot.locked !== undefined && typeof rawSlot.locked !== 'boolean') ||
+        (rawSlot.compPattern !== undefined &&
+          (typeof rawSlot.compPattern !== 'string' ||
+            !['hold', 'push', 'double', 'syncopated'].includes(
+              rawSlot.compPattern,
+            )))
       ) {
         return null;
       }
@@ -709,7 +763,11 @@ export function readLabState(parsed: unknown): SerializedLabState | null {
       slots.push({
         id: rawSlot.id || `slot-${i + 1}`,
         symbol: rawSlot.symbol.trim() || 'Cmaj7',
-        beats: clamp(rawSlot.beats, 1, 16),
+        beats: clamp(Math.round(rawSlot.beats * 4) / 4, 0.25, 16),
+        ...(rawSlot.locked !== undefined ? { locked: rawSlot.locked } : {}),
+        ...(rawSlot.compPattern !== undefined
+          ? { compPattern: rawSlot.compPattern as ChordSlot['compPattern'] }
+          : {}),
         octaveOffset: clamp(Math.round(rawSlot.octaveOffset), -1, 1),
         muted: rawSlot.muted,
       });
@@ -740,9 +798,14 @@ export function readLabState(parsed: unknown): SerializedLabState | null {
     };
 
     const groove = readGroove(parsed, slots, cleanFx);
-    if (!groove) return null;
+    if (
+      !groove ||
+      (parsed.customChordNotes != null && !validNotes(parsed.customChordNotes))
+    )
+      return null;
     return {
       ...groove,
+      customChordNotes: parsed.customChordNotes ?? null,
       bpm: Math.round(clamp(parsed.bpm, MIN_BPM, MAX_BPM)),
       key: parsed.key.slice(0, 32) || 'C Major',
       activePresetId:
@@ -793,11 +856,76 @@ export function buildShareUrl(
   throw new Error('Project too large for a link. Export .hlab.json instead.');
 }
 
+function remapRolls(
+  state: LabState,
+  slots: readonly ChordSlot[],
+  clones = new Map<string, string>(),
+) {
+  const old = resolveProgression(state.slots, false);
+  function remap(notes: PianoRollNote[]) {
+    let start = 0;
+    return slots.flatMap((slot) => {
+      const source = old.find(
+        (c) => c.slotId === (clones.get(slot.id) ?? slot.id),
+      );
+      const moved = source
+        ? notes
+            .filter(
+              (n) =>
+                containsBeat(source, n.startBeat) &&
+                n.startBeat - source.startBeat < slot.beats,
+            )
+            .map((n) => ({
+              ...n,
+              id: clones.has(slot.id) ? crypto.randomUUID() : n.id,
+              startBeat: start + n.startBeat - source.startBeat,
+            }))
+        : [];
+      start += slot.beats;
+      return moved;
+    });
+  }
+  return {
+    customChordNotes: state.customChordNotes
+      ? remap(state.customChordNotes)
+      : null,
+    notes: state.melody.notes ? remap(state.melody.notes) : undefined,
+  };
+}
+
 const initialPreset = PRESETS[0];
 const initialState = presetToInitialState(initialPreset);
 
 export const useLabStore = create<LabState>((set, get) => ({
   ...initialState,
+  snap: 0.25,
+  setRoll: (track, notes) =>
+    set((s) =>
+      track === 'chords'
+        ? { customChordNotes: notes }
+        : { melody: { ...s.melody, enabled: true, notes: notes ?? undefined } },
+    ),
+  generate: (settings) =>
+    set((s) => {
+      const slots = generateProgression(s.key, settings, s.slots);
+      const { notes } = remapRolls(s, slots);
+      const ids = new Set(slots.map((c) => c.id));
+      return {
+        slots,
+        selectedSlotId: slots[0].id,
+        activePadBank: 0,
+        activePresetId: null,
+        customChordNotes: null,
+        melody: {
+          ...s.melody,
+          notes,
+          lockedSlots: s.melody.lockedSlots.filter((id) => ids.has(id)),
+          phrases: Object.fromEntries(
+            Object.entries(s.melody.phrases).filter(([id]) => ids.has(id)),
+          ),
+        },
+      };
+    }),
   sampleNames: {},
   playhead: { drum: -1, melody: -1 },
   activeChannel: 'chords',
@@ -827,7 +955,28 @@ export const useLabStore = create<LabState>((set, get) => ({
         synths: nextSynths,
       };
     }),
-  reroll: () => set((s) => ({ melody: reroll(s.melody) })),
+  reroll: () =>
+    set((s) => {
+      const melody = reroll(s.melody);
+      const chords = resolveProgression(s.slots, s.voiceLeading);
+      const locked = (n: PianoRollNote) =>
+        chords.some(
+          (c) =>
+            melody.lockedSlots.includes(c.slotId) &&
+            containsBeat(c, n.startBeat),
+        );
+      const fresh = melodyNotes(chords, s.key, { ...melody, notes: undefined });
+      const notes =
+        melody.notes && melody.lockedSlots.length
+          ? [
+              ...melody.notes.filter(locked),
+              ...fresh
+                .filter((n) => !locked(n))
+                .map((n) => ({ ...n, id: crypto.randomUUID() })),
+            ]
+          : undefined;
+      return { melody: { ...melody, notes } };
+    }),
   setDrums: (patch) => set((s) => ({ drums: { ...s.drums, ...patch } })),
   setMix: (track, patch) =>
     set((s) => {
@@ -862,16 +1011,23 @@ export const useLabStore = create<LabState>((set, get) => ({
     set((s) => {
       const valid = CHANNEL_VIEWS[activeChannel];
       const requested = view ?? s.lastViews[activeChannel];
-      const channelSubView = requested && valid.includes(requested)
-        ? requested : valid[0] ?? 'main';
-      if (activeChannel === s.activeChannel && channelSubView === s.channelSubView) return s;
+      const channelSubView =
+        requested && valid.includes(requested)
+          ? requested
+          : (valid[0] ?? 'main');
+      if (
+        activeChannel === s.activeChannel &&
+        channelSubView === s.channelSubView
+      )
+        return s;
       return {
         activeChannel,
         channelSubView,
         lastViews: { ...s.lastViews, [activeChannel]: channelSubView },
       };
     }),
-  setChannelSubView: (view) => get().setActiveChannel(get().activeChannel, view),
+  setChannelSubView: (view) =>
+    get().setActiveChannel(get().activeChannel, view),
   openBusFxRack: (bus) => get().setActiveChannel(bus, 'fx'),
   openSynthEditor: (track) => get().setActiveChannel(track, 'synth'),
   addFx: (bus, type) =>
@@ -1197,7 +1353,8 @@ export const useLabStore = create<LabState>((set, get) => ({
         melody: {
           ...s.melody,
           phrases,
-          lockedSlots: s.slots.map((slot) => slot.id),
+          notes: [],
+          lockedSlots: [],
         },
       };
     }),
@@ -1209,25 +1366,28 @@ export const useLabStore = create<LabState>((set, get) => ({
       const chord = resolved[slotIndex];
       if (!chord) return s;
 
-      const currentPhrase = melodyPhrase(chord, s.key, s.melody);
-      const rawStep = s.playhead.melody;
-      const step = rawStep >= 0 && rawStep < currentPhrase.length ? rawStep : 0;
-      const nextPhrase = currentPhrase.slice();
-      nextPhrase[step] = midi;
-
-      const lockedSlots = s.melody.lockedSlots.includes(chord.slotId)
-        ? s.melody.lockedSlots
-        : [...s.melody.lockedSlots, chord.slotId];
+      const beat =
+        s.playhead.beat ?? chord.startBeat + Math.max(0, s.playhead.melody) / 2;
+      const startBeat = Math.floor(beat / s.snap) * s.snap;
+      const target = resolved.find((c) => containsBeat(c, startBeat));
+      if (!target) return s;
+      const notes = melodyNotes(resolved, s.key, s.melody).filter(
+        (n) => n.startBeat !== startBeat || n.midi !== midi,
+      );
+      notes.push({
+        id: crypto.randomUUID(),
+        startBeat,
+        durationBeats: s.snap,
+        midi,
+        velocity: 0.78,
+      });
 
       return {
         melody: {
           ...s.melody,
           enabled: true,
-          phrases: {
-            ...s.melody.phrases,
-            [chord.slotId]: nextPhrase,
-          },
-          lockedSlots,
+          notes,
+          lockedSlots: [...new Set([...s.melody.lockedSlots, target.slotId])],
         },
       };
     }),
@@ -1270,12 +1430,19 @@ export const useLabStore = create<LabState>((set, get) => ({
       }
 
       const nextSlots = [...state.slots, ...appended];
+      const roll = remapRolls(
+        state,
+        nextSlots,
+        new Map(appended.map((slot, i) => [slot.id, sources[i].id])),
+      );
       return {
+        customChordNotes: roll.customChordNotes,
         activePresetId: null,
         slots: nextSlots,
         activePadBank: nextSlots.length > 8 ? 1 : 0,
         melody: {
           ...state.melody,
+          notes: roll.notes,
           phrases: nextPhrases,
           lockedSlots: nextLocked,
         },
@@ -1305,14 +1472,17 @@ export const useLabStore = create<LabState>((set, get) => ({
       const nextLocked = state.melody.lockedSlots.includes(src.id)
         ? [...state.melody.lockedSlots, nextId]
         : state.melody.lockedSlots;
+      const roll = remapRolls(state, nextSlots, new Map([[nextId, src.id]]));
 
       return {
+        customChordNotes: roll.customChordNotes,
         activePresetId: null,
         slots: nextSlots,
         selectedSlotId: nextId,
         activePadBank: idx + 1 >= 8 ? 1 : state.activePadBank,
         melody: {
           ...state.melody,
+          notes: roll.notes,
           phrases: nextPhrases,
           lockedSlots: nextLocked,
         },
@@ -1334,22 +1504,31 @@ export const useLabStore = create<LabState>((set, get) => ({
   selectSlot: (slotId) => set({ selectedSlotId: slotId }),
 
   updateSlot: (slotId, patch) =>
-    set((state) => ({
-      activePresetId: null,
-      slots: state.slots.map((slot) => {
+    set((state) => {
+      const slots = state.slots.map((slot) => {
         if (slot.id !== slotId) return slot;
         return {
           ...slot,
           ...patch,
           beats:
-            patch.beats !== undefined ? clamp(patch.beats, 1, 16) : slot.beats,
+            patch.beats !== undefined
+              ? clamp(Math.round(patch.beats * 4) / 4, 0.25, 16)
+              : slot.beats,
           octaveOffset:
             patch.octaveOffset !== undefined
               ? clamp(Math.round(patch.octaveOffset), -1, 1)
               : slot.octaveOffset,
         };
-      }),
-    })),
+      });
+      if (patch.beats === undefined) return { activePresetId: null, slots };
+      const roll = remapRolls(state, slots);
+      return {
+        activePresetId: null,
+        slots,
+        customChordNotes: roll.customChordNotes,
+        melody: { ...state.melody, notes: roll.notes },
+      };
+    }),
 
   addSlot: () =>
     set((state) => {
@@ -1382,13 +1561,16 @@ export const useLabStore = create<LabState>((set, get) => ({
         (s) => s.id === state.selectedSlotId,
       );
       const phrases = { ...state.melody.phrases };
+      const roll = remapRolls(state, nextSlots);
       delete phrases[slotId];
       return {
         activePresetId: null,
         slots: nextSlots,
         activePadBank: nextSlots.length <= 8 ? 0 : state.activePadBank,
+        customChordNotes: roll.customChordNotes,
         melody: {
           ...state.melody,
+          notes: roll.notes,
           phrases,
           lockedSlots: state.melody.lockedSlots.filter((id) => id !== slotId),
         },
@@ -1512,6 +1694,7 @@ export const useLabStore = create<LabState>((set, get) => ({
   hydrateFromSerialized: (data) =>
     set({
       ...data,
+      customChordNotes: data.customChordNotes ?? null,
       selectedSlotId: data.slots[0]?.id ?? 'slot-1',
       activeSlotIndex: -1,
       activePadBank: 0,

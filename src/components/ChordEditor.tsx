@@ -22,6 +22,8 @@ const ROOTS = [
 const QUALITIES: ReadonlyArray<{ label: string; value: string }> = [
   { label: 'maj7', value: 'maj7' },
   { label: 'maj9', value: 'maj9' },
+  { label: '6/9', value: '6/9' },
+  { label: 'add9', value: 'add9' },
   { label: 'm7', value: 'm7' },
   { label: 'm9', value: 'm9' },
   { label: 'm11', value: 'm11' },
@@ -36,7 +38,7 @@ const QUALITIES: ReadonlyArray<{ label: string; value: string }> = [
   { label: 'min', value: 'm' },
 ];
 
-const DURATION_OPTIONS = [1, 2, 4, 8] as const;
+const DURATION_OPTIONS = Array.from({ length: 64 }, (_, i) => (i + 1) / 4);
 
 function decomposeSymbol(symbol: string): {
   root: string;
@@ -44,7 +46,7 @@ function decomposeSymbol(symbol: string): {
   slashBass: string;
 } {
   const trimmed = symbol.trim();
-  const slashIdx = trimmed.indexOf('/');
+  const slashIdx = trimmed.search(/\/[A-Ga-g][#b]?$/);
   const main = slashIdx >= 0 ? trimmed.slice(0, slashIdx).trim() : trimmed;
   const slashBass = slashIdx >= 0 ? trimmed.slice(slashIdx + 1).trim() : '';
 
@@ -233,16 +235,17 @@ export const ChordEditor: React.FC = () => {
       <div className="steps">
         <fieldset>
           <legend>Beats</legend>
-          {DURATION_OPTIONS.map((b) => (
-            <button
-              key={b}
-              type="button"
-              aria-pressed={slot.beats === b}
-              onClick={() => updateSlot(slot.id, { beats: b })}
-            >
-              {b}
-            </button>
-          ))}
+          <select className="well" aria-label="Beats" value={slot.beats}
+            onChange={e => updateSlot(slot.id, { beats: Number(e.target.value) })}>
+            {DURATION_OPTIONS.map(b => <option key={b} value={b}>{b} B</option>)}
+          </select>
+        </fieldset>
+        <fieldset>
+          <legend>Comp</legend>
+          <select className="well" aria-label="Comp pattern" value={slot.compPattern ?? 'hold'}
+            onChange={e => updateSlot(slot.id, { compPattern: e.target.value as typeof slot.compPattern })}>
+            {['hold','push','double','syncopated'].map(p => <option key={p}>{p}</option>)}
+          </select>
         </fieldset>
         <fieldset>
           <legend>Octave</legend>
