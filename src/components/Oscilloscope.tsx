@@ -60,6 +60,10 @@ export function Oscilloscope() {
       resize();
       resume();
     };
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      fallback();
+    };
     async function start() {
       const canvas = document.createElement('canvas');
       const gl = canvas.getContext('webgl2', { alpha: true, antialias: true });
@@ -67,14 +71,14 @@ export function Oscilloscope() {
       const { display3d } = await import('./display3d');
       if (disposed) return;
       display = display3d(canvas, gl, signal);
-      canvas.addEventListener('webglcontextlost', fallback, { once: true });
+      canvas.addEventListener('webglcontextlost', onContextLost, { once: true });
       host.replaceChildren(canvas);
       resize();
       resume();
     }
     // Defer context creation until StrictMode has finished its setup/cleanup probe.
     queueMicrotask(() => {
-      if (!disposed) void start().catch(fallback);
+      if (!disposed) void start().catch(() => fallback());
     });
     host.addEventListener('pointermove', move);
     host.addEventListener('pointerleave', center);
@@ -87,7 +91,7 @@ export function Oscilloscope() {
       document.removeEventListener('visibilitychange', resume);
       host.removeEventListener('pointermove', move);
       host.removeEventListener('pointerleave', center);
-      host.firstChild?.removeEventListener('webglcontextlost', fallback);
+      host.firstChild?.removeEventListener('webglcontextlost', onContextLost);
       display?.dispose();
       host.replaceChildren();
     };
@@ -99,6 +103,7 @@ export function Oscilloscope() {
         {modes.map((name, i) => (
           <button
             key={name}
+            type="button"
             aria-pressed={view === i}
             onClick={() => {
               mode.current = i;

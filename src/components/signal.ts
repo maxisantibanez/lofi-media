@@ -28,8 +28,9 @@ export class Signal {
     const rms = Math.min(1, 4 * Math.sqrt(energy / (samples?.length || 1)));
     this.level += (rms - this.level) * (rms > this.level ? 0.65 : 0.14);
     const filter = Math.log(fx.lpfCutoffHz / 400) / Math.log(30);
-    this.warmth +=
-      (((slot?.symbol.charCodeAt(0) || 65) - 65) / 6 - this.warmth) * 0.1;
+    const firstChar = slot?.symbol.trim().toUpperCase().charCodeAt(0) || 65;
+    const targetWarmth = Math.min(1, Math.max(0, (firstChar - 65) / 6));
+    this.warmth += (targetWarmth - this.warmth) * 0.1;
     this.brightness = 0.65 + filter * 0.55 + this.level * 0.65;
     this.grain = fx.vinylNoise;
     this.mode = mode;

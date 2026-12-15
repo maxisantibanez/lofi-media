@@ -8,10 +8,13 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
-          if (id.includes('/node_modules/three/')) {
-            return id.endsWith('/three.core.js') ? 'three-core' : 'three';
+          const normalized = id.replace(/\\/g, '/');
+          if (normalized.includes('/node_modules/three/')) {
+            return normalized.endsWith('/three.core.js')
+              ? 'three-core'
+              : 'three';
           }
-          if (id.includes('/node_modules/tone/')) return 'tone';
+          if (normalized.includes('/node_modules/tone/')) return 'tone';
         },
       },
     },

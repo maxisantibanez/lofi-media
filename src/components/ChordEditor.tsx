@@ -74,7 +74,8 @@ export const ChordEditor: React.FC = () => {
   const toggleMuteSlot = useLabStore((s) => s.toggleMuteSlot);
 
   const selectedIndex = slots.findIndex((s) => s.id === selectedSlotId);
-  const slot = selectedIndex >= 0 ? slots[selectedIndex] : slots[0];
+  const safeIndex = selectedIndex >= 0 ? selectedIndex : 0;
+  const slot = slots[safeIndex];
 
   const parts = useMemo(
     () => decomposeSymbol(slot?.symbol ?? 'Cmaj7'),
@@ -82,8 +83,8 @@ export const ChordEditor: React.FC = () => {
   );
   const vl = useLabStore((s) => s.voiceLeading);
   const chord = useMemo(
-    () => resolveProgression(slots, vl)[selectedIndex],
-    [slots, vl, selectedIndex],
+    () => resolveProgression(slots, vl)[safeIndex],
+    [slots, vl, safeIndex],
   );
 
   if (!slot) return null;
@@ -112,15 +113,17 @@ export const ChordEditor: React.FC = () => {
     <section className="editor panel">
       <div className="rail">
         <h2>
-          Pad editor <em>{String(selectedIndex + 1).padStart(2, '0')}</em>
+          Pad editor <em>{String(safeIndex + 1).padStart(2, '0')}</em>
         </h2>
         <button
+          type="button"
           className="key"
           onClick={() => void audioEngine.previewChord(slot.id)}
         >
           Audition
         </button>
         <button
+          type="button"
           className="key"
           aria-pressed={slot.muted}
           onClick={() => toggleMuteSlot(slot.id)}
@@ -128,6 +131,7 @@ export const ChordEditor: React.FC = () => {
           {slot.muted ? 'Unmute' : 'Mute'}
         </button>
         <button
+          type="button"
           className="key"
           disabled={!canRemove}
           onClick={() => removeSlot(slot.id)}
@@ -154,8 +158,13 @@ export const ChordEditor: React.FC = () => {
         <label>
           Root
           <select value={parts.root} onChange={(e) => setRoot(e.target.value)}>
+            {!ROOTS.includes(parts.root as (typeof ROOTS)[number]) && (
+              <option value={parts.root}>{parts.root}</option>
+            )}
             {ROOTS.map((r) => (
-              <option key={r}>{r}</option>
+              <option key={r} value={r}>
+                {r}
+              </option>
             ))}
           </select>
         </label>
@@ -182,6 +191,10 @@ export const ChordEditor: React.FC = () => {
             onChange={(e) => setSlashBass(e.target.value)}
           >
             <option value="">Root</option>
+            {parts.slashBass &&
+              !ROOTS.includes(parts.slashBass as (typeof ROOTS)[number]) && (
+                <option value={parts.slashBass}>/{parts.slashBass}</option>
+              )}
             {ROOTS.map((b) => (
               <option key={b} value={b}>
                 /{b}
@@ -196,6 +209,7 @@ export const ChordEditor: React.FC = () => {
           {DURATION_OPTIONS.map((b) => (
             <button
               key={b}
+              type="button"
               aria-pressed={slot.beats === b}
               onClick={() => updateSlot(slot.id, { beats: b })}
             >
@@ -208,6 +222,7 @@ export const ChordEditor: React.FC = () => {
           {[-1, 0, 1].map((o) => (
             <button
               key={o}
+              type="button"
               aria-pressed={slot.octaveOffset === o}
               onClick={() => updateSlot(slot.id, { octaveOffset: o })}
             >
