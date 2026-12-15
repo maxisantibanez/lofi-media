@@ -63,6 +63,7 @@ export function DrumDeck({ children }: PropsWithChildren) {
         <div className="rail">
           <h2>Rhythm</h2>
           <button
+            type="button"
             className="key"
             aria-pressed={drums.enabled}
             onClick={() => setDrums({ enabled: !drums.enabled })}
@@ -124,6 +125,7 @@ export function DrumDeck({ children }: PropsWithChildren) {
           {picker('Load folder', undefined, true)}
           {picker('Files')}
           <button
+            type="button"
             className="key"
             onClick={() => {
               audioEngine.resetSamples();
@@ -146,6 +148,7 @@ export function DrumDeck({ children }: PropsWithChildren) {
               {Array.from(drums.pattern[ch], (bit, i) => (
                 <button
                   key={i}
+                  type="button"
                   aria-label={ch + ' ' + (i + 1)}
                   aria-pressed={bit === '1'}
                   data-current={cursor === i}

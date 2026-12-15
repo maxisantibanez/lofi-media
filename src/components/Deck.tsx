@@ -17,6 +17,7 @@ export function Deck() {
     <nav aria-label="Deck modes">
       {modes.map((name) => (
         <button
+          type="button"
           className="key"
           key={name}
           aria-pressed={mode === name}
@@ -65,26 +66,30 @@ function MelodyDeck({ children }: PropsWithChildren) {
   const key = useLabStore((s) => s.key);
   const vl = useLabStore((s) => s.voiceLeading);
   const id = useLabStore((s) => s.selectedSlotId);
+  const index = slots.findIndex((slot) => slot.id === id);
+  const safeIndex = index >= 0 ? index : 0;
+  const activeSlot = slots[safeIndex];
+  const activeId = activeSlot?.id ?? id;
   const cursor = useLabStore((s) =>
-    s.melody.enabled && s.slots[s.activeSlotIndex]?.id === id
+    s.melody.enabled && s.slots[s.activeSlotIndex]?.id === activeId
       ? s.playhead.melody
       : -1,
   );
   const { setMelody, selectSlot, reroll } = useLabStore.getState();
-  const index = slots.findIndex((slot) => slot.id === id);
-  const chord = resolveProgression(slots, vl)[index];
+  const chord = resolveProgression(slots, vl)[safeIndex];
+  if (!chord || !activeSlot) return null;
   const phrase = melodyPhrase(chord, key, melody);
-  const locked = melody.lockedSlots.includes(id);
+  const locked = melody.lockedSlots.includes(activeId);
   const save = (notes: (number | null)[]) => ({
     ...melody.phrases,
-    [id]: notes,
+    [activeId]: notes,
   });
   const toggleLock = () =>
     setMelody({
       phrases: save(phrase),
       lockedSlots: locked
-        ? melody.lockedSlots.filter((slot) => slot !== id)
-        : [...melody.lockedSlots, id],
+        ? melody.lockedSlots.filter((slot) => slot !== activeId)
+        : [...melody.lockedSlots, activeId],
     });
 
   return (
@@ -93,6 +98,7 @@ function MelodyDeck({ children }: PropsWithChildren) {
         <div className="rail">
           <h2>Lo-Fi Bell</h2>
           <button
+            type="button"
             className="key"
             aria-pressed={melody.enabled}
             onClick={() => setMelody({ enabled: !melody.enabled })}
@@ -125,7 +131,7 @@ function MelodyDeck({ children }: PropsWithChildren) {
                 <option value="arp">Arp</option>
               </select>
             </label>
-            <button className="key" onClick={reroll}>
+            <button type="button" className="key" onClick={reroll}>
               Re-roll #{melody.seed}
             </button>
           </div>
@@ -134,19 +140,25 @@ function MelodyDeck({ children }: PropsWithChildren) {
           <h2>
             Phrase{' '}
             <em>
-              {index + 1} / {slots.length}
+              {safeIndex + 1} / {slots.length}
             </em>
           </h2>
-          <button className="key" aria-pressed={locked} onClick={toggleLock}>
+          <button
+            type="button"
+            className="key"
+            aria-pressed={locked}
+            onClick={toggleLock}
+          >
             {locked ? 'Locked' : 'Lock pad'}
           </button>
         </div>
         <div className="phrase-pads">
           {slots.map((slot) => (
             <button
+              type="button"
               className="key"
               key={slot.id}
-              aria-pressed={slot.id === id}
+              aria-pressed={slot.id === activeId}
               onClick={() => selectSlot(slot.id)}
             >
               {slot.symbol}
@@ -214,6 +226,7 @@ function MixDeck({ children }: PropsWithChildren) {
               <h2>{track}</h2>
               <small>CH {track === 'drums' ? 10 : i + 1}</small>
               <button
+                type="button"
                 className="key"
                 disabled={i < 2}
                 aria-pressed={enabled}
@@ -250,6 +263,7 @@ function MixDeck({ children }: PropsWithChildren) {
                 onChange={(volume) => setMix(track, { volume })}
               />
               <button
+                type="button"
                 className="key"
                 aria-label={'Mute ' + track}
                 aria-pressed={mix[track].muted}

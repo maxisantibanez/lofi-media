@@ -160,6 +160,9 @@
   border-radius: 5px;
   padding: 10px 5px;
   font-size: 15px;
+  text-align: center;
+  -webkit-appearance: none;
+  appearance: none;
 }
 .notes [data-note='true'] select {
   color: var(--led);
