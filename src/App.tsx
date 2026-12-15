@@ -1,6 +1,5 @@
 import { useEffect } from 'react';
-import { ChordEditor } from './components/ChordEditor';
-import { ChordGrid } from './components/ChordGrid';
+import { Deck, MidiLabel } from './components/Deck';
 import { FxRack } from './components/FxRack';
 import { Oscilloscope } from './components/Oscilloscope';
 import { TransportBar } from './components/TransportBar';
@@ -43,8 +42,7 @@ export function App() {
       <i className="screw" />
       <TransportBar />
       <Oscilloscope />
-      <ChordEditor />
-      <ChordGrid />
+      <Deck />
       <FxRack />
       <footer>
         <span>
@@ -52,7 +50,7 @@ export function App() {
         </span>
         <span>Double-click pad to audition</span>
         <span>Drag knobs vertically · Double-click to reset</span>
-        <b>2-TRACK MIDI &nbsp; / &nbsp; CHORDS + BASS</b>
+        <MidiLabel />
       </footer>
     </main>
   );

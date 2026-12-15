@@ -3,8 +3,50 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_HUMANIZE, PRESETS } from '../data/presets';
 import { exportMidiBytes } from './midiExporter';
 import { resolveProgression } from './voiceLeading';
+import { defaultMelody } from './melodyEngine';
+import { defaultDrums, patterns } from './drumEngine';
 
 describe('midiExporter', () => {
+  it('round-trips melody edits and the GM kit with swing and layback on channel 10', () => {
+    const chords = resolveProgression(PRESETS[0].slots, true);
+    const melody = {
+      ...defaultMelody,
+      enabled: true,
+      phrases: { 'slot-1': [85, null, null, null, null, null, null, null] },
+    };
+    const drums = {
+      ...defaultDrums,
+      enabled: true,
+      pattern: patterns['Lazy Dilla'],
+      drumSwing: 0.4,
+      snareLaybackMs: 25,
+    };
+    const file = new Midi(
+      exportMidiBytes(chords, 120, DEFAULT_HUMANIZE, {
+        key: 'C Major',
+        melody,
+        drums,
+      }),
+    );
+    expect(file.tracks.map((t) => t.name)).toEqual([
+      'Chords',
+      'Bass',
+      'Melody',
+      'Drums',
+    ]);
+    expect(file.tracks[2].notes[0].midi).toBe(85);
+    const kit = file.tracks[3];
+    expect(kit.channel).toBe(9);
+    expect(new Set(kit.notes.map((n) => n.midi))).toEqual(
+      new Set([36, 37, 38, 42, 46]),
+    );
+    expect(kit.notes.find((n) => n.midi === 38)?.time).toBeCloseTo(0.525, 3);
+    expect(kit.notes.filter((n) => n.midi === 36)[1].time).toBeCloseTo(
+      0.425,
+      3,
+    );
+    expect(kit.notes.at(-1)!.time).toBeGreaterThan(7);
+  });
   it('exports a Format 1 MIDI with exactly 2 tracks, exact BPM, non-negative times, bounded velocities, and slash bass', () => {
     const preset = PRESETS[0]; // Late Night Walk: Fmaj7 -> C/E -> Am9 -> Em/G at 82 BPM
     const resolved = resolveProgression(preset.slots, true);

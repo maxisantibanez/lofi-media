@@ -1,6 +1,16 @@
 import * as Tone from 'tone';
 import { useLabStore } from '../store/useLabStore';
-import type { FxParams } from '../types/music';
+import {
+  channels,
+  tracks,
+  type Channel,
+  type FxParams,
+  type Mixer,
+  type Track,
+} from '../types/music';
+import { DustyKit } from './dustyKit';
+import { drumOffset } from './drumEngine';
+import { melodyPhrase, noteLength } from './melodyEngine';
 import { humanizeChord } from './humanizer';
 import { resolveProgression } from './voiceLeading';
 
@@ -58,6 +68,61 @@ export function advanceStepCursor(
 }
 
 class AudioEngine {
+  private buses = new Map<Track, Tone.Gain>();
+  private kit?: DustyKit;
+  private kitGeneration = 0;
+  private bell?: Tone.PolySynth<Tone.FMSynth>;
+  private delay?: Tone.FeedbackDelay;
+  private step = 0;
+  private beatCursor: StepCursor = { slotIndex: 0, beatsElapsed: 0 };
+
+  private syncMix(mix: Mixer) {
+    for (const [track, bus] of this.buses) {
+      const { volume, muted } = mix[track];
+      bus.gain.rampTo(muted ? 0 : volume, 0.04);
+    }
+  }
+
+  private prepareVoices() {
+    const { melody, drums } = useLabStore.getState();
+    if (melody.enabled && !this.bell) {
+      this.bell = new Tone.PolySynth(Tone.FMSynth, {
+        volume: -12,
+        harmonicity: 2,
+        modulationIndex: 2.4,
+        envelope: { attack: 0.012, decay: 0.48, sustain: 0.09, release: 0.55 },
+        modulationEnvelope: {
+          attack: 0.006,
+          decay: 0.23,
+          sustain: 0.01,
+          release: 0.18,
+        },
+      });
+      this.delay = new Tone.FeedbackDelay({
+        delayTime: '8n.',
+        feedback: 0.19,
+        wet: 0.14,
+      });
+      this.bell.chain(this.delay, this.buses.get('melody')!);
+    }
+    if (drums.enabled) this.getKit();
+  }
+
+  private getKit() {
+    return (this.kit ??= new DustyKit(this.buses.get('drums')!));
+  }
+
+  async loadSample(channel: Channel, file: File) {
+    const generation = this.kitGeneration;
+    await this.ensureInitialized();
+    if (generation !== this.kitGeneration) return;
+    await this.getKit().load(channel, file);
+  }
+
+  resetSamples() {
+    this.kitGeneration++;
+    this.kit?.reset();
+  }
   private initialized = false;
   private initPromise: Promise<void> | null = null;
 
@@ -172,8 +237,13 @@ class AudioEngine {
     this.limiter = new Tone.Limiter(-1);
     this.analyser = new Tone.Analyser('waveform', 256);
 
-    this.rhodes.connect(this.lpf);
-    this.bass.connect(this.lpf);
+    for (const track of tracks) {
+      const bus = new Tone.Gain(0);
+      bus.connect(track === 'drums' ? this.limiter : this.lpf);
+      this.buses.set(track, bus);
+    }
+    this.rhodes.connect(this.buses.get('chords')!);
+    this.bass.connect(this.buses.get('bass')!);
     this.lpf.connect(this.vibrato);
     this.vibrato.connect(this.reverb);
     this.reverb.connect(this.limiter);
@@ -212,42 +282,88 @@ class AudioEngine {
 
     this.crackleLoop = new Tone.Loop((time) => {
       const state = useLabStore.getState();
-      if (!state.isPlaying || state.fx.vinylNoise <= 0.05 || !this.crackleGain) {
+      if (
+        !state.isPlaying ||
+        state.fx.vinylNoise <= 0.05 ||
+        !this.crackleGain
+      ) {
         return;
       }
       if (Math.random() < 0.12) {
         const popAmp = state.fx.vinylNoise * (0.012 + Math.random() * 0.02);
         this.crackleGain.gain.setValueAtTime(0, time);
         this.crackleGain.gain.linearRampToValueAtTime(popAmp, time + 0.002);
-        this.crackleGain.gain.exponentialRampToValueAtTime(0.0001, time + 0.011);
+        this.crackleGain.gain.exponentialRampToValueAtTime(
+          0.0001,
+          time + 0.011,
+        );
         this.crackleGain.gain.setValueAtTime(0, time + 0.012);
       }
     }, '16n').start(0);
 
     Tone.getTransport().bpm.value = bpm;
 
+    // Rebuild voicings on edits, not on the sixteenth-note audio clock.
+    const resolve = () => {
+      const state = useLabStore.getState();
+      return resolveProgression(state.slots, state.voiceLeading);
+    };
+    let progression = resolve();
     this.transportEventId = Tone.getTransport().scheduleRepeat((time) => {
       const state = useLabStore.getState();
-      const resolved = resolveProgression(state.slots, state.voiceLeading);
-      if (resolved.length === 0) return;
-
-      const slotDurations = resolved.map((c) => c.durationBeats);
-      const { triggerSlotIndex, nextCursor } = advanceStepCursor(
-        this.stepCursor,
-        slotDurations,
-      );
-      this.stepCursor = nextCursor;
-
-      if (triggerSlotIndex === null) return;
-
-      const chord = resolved[triggerSlotIndex];
+      const step = this.step;
+      this.step = (step + 1) % 16;
+      let triggerSlotIndex: number | null = null;
+      if (step % 4 === 0) {
+        const advance = advanceStepCursor(
+          this.stepCursor,
+          state.slots.map((s) => s.beats),
+        );
+        triggerSlotIndex = advance.triggerSlotIndex;
+        this.beatCursor =
+          triggerSlotIndex === null
+            ? this.stepCursor
+            : { slotIndex: triggerSlotIndex, beatsElapsed: 0 };
+        this.stepCursor = advance.nextCursor;
+      }
+      const eighth =
+        this.beatCursor.beatsElapsed * 2 + Math.floor((step % 4) / 2);
       Tone.getDraw().schedule(() => {
         if (useLabStore.getState().isPlaying) {
-          useLabStore.getState().setActiveSlotIndex(triggerSlotIndex);
+          useLabStore.setState({
+            playhead: { drum: step, melody: eighth },
+            ...(triggerSlotIndex === null
+              ? {}
+              : { activeSlotIndex: triggerSlotIndex }),
+          });
         }
       }, time);
 
+      if (state.drums.enabled) {
+        for (const ch of channels) {
+          if (state.drums.pattern[ch][step] === '1')
+            this.kit?.hit(
+              ch,
+              time + drumOffset(ch, step, state.bpm, state.drums),
+            );
+        }
+      }
+      if (triggerSlotIndex === null && (!state.melody.enabled || step % 2))
+        return;
+      const chord = progression[this.beatCursor.slotIndex];
+      if (!chord) return;
       if (chord.muted) return;
+      if (state.melody.enabled) {
+        const midi = melodyPhrase(chord, state.key, state.melody)[eighth];
+        if (midi != null)
+          this.bell?.triggerAttackRelease(
+            Tone.Frequency(midi, 'midi').toFrequency(),
+            noteLength(state.bpm),
+            time,
+            0.72,
+          );
+      }
+      if (triggerSlotIndex === null) return;
 
       const events = humanizeChord(
         chord,
@@ -273,10 +389,24 @@ class AudioEngine {
           );
         }
       }
-    }, '4n');
+    }, '16n');
 
     this.unsubscribeStore = useLabStore.subscribe((state, prevState) => {
+      if (
+        state.slots !== prevState.slots ||
+        state.voiceLeading !== prevState.voiceLeading
+      )
+        progression = resolve();
       if (!this.initialized) return;
+      if (state.mix !== prevState.mix) this.syncMix(state.mix);
+      if (
+        state.melody.enabled !== prevState.melody.enabled ||
+        state.drums.enabled !== prevState.drums.enabled
+      ) {
+        this.prepareVoices();
+        if (!state.melody.enabled) this.bell?.releaseAll();
+        if (!state.drums.enabled) this.kit?.stop();
+      }
       if (state.bpm !== prevState.bpm) {
         Tone.getTransport().bpm.rampTo(state.bpm, 0.05);
       }
@@ -318,6 +448,9 @@ class AudioEngine {
     transport.position = 0;
     transport.bpm.value = state.bpm;
     this.stepCursor = { slotIndex: 0, beatsElapsed: 0 };
+    this.step = 0;
+    this.prepareVoices();
+    this.syncMix(state.mix);
 
     const now = Tone.now();
     this.crackleGain?.gain.cancelScheduledValues(now);
@@ -341,9 +474,16 @@ class AudioEngine {
       transport.stop();
       transport.position = 0;
       this.rhodes?.releaseAll();
+      this.bell?.releaseAll();
+      this.kit?.stop();
       this.bass?.triggerRelease();
 
       const now = Tone.now();
+      for (const bus of this.buses.values()) {
+        bus.gain.cancelScheduledValues(now);
+        bus.gain.value = 0;
+        bus.gain.setValueAtTime(0, now);
+      }
       this.vinylGain?.gain.cancelScheduledValues(now);
       this.vinylGain?.gain.setValueAtTime(0, now);
       this.crackleGain?.gain.cancelScheduledValues(now);
@@ -361,6 +501,7 @@ class AudioEngine {
     const state = useLabStore.getState();
     state.setIsPlaying(false);
     state.setActiveSlotIndex(-1);
+    useLabStore.setState({ playhead: { drum: -1, melody: -1 } });
   }
 
   async toggle(): Promise<void> {
@@ -374,6 +515,7 @@ class AudioEngine {
   async previewChord(slotId: string): Promise<void> {
     await this.ensureInitialized();
     const state = useLabStore.getState();
+    this.syncMix(state.mix);
     const resolved = resolveProgression(state.slots, state.voiceLeading);
     const slotIndex = resolved.findIndex((c) => c.slotId === slotId);
     if (slotIndex === -1) return;
@@ -404,6 +546,15 @@ class AudioEngine {
 
   dispose(): void {
     this.stop();
+    this.kitGeneration++;
+    this.bell?.dispose();
+    this.delay?.dispose();
+    this.kit?.dispose();
+    this.bell = undefined;
+    this.delay = undefined;
+    this.kit = undefined;
+    for (const bus of this.buses.values()) bus.dispose();
+    this.buses.clear();
     this.unsubscribeStore?.();
     this.unsubscribeStore = null;
 

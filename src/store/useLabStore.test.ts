@@ -41,6 +41,33 @@ describe('useLabStore', () => {
     expect(deserializeLabState(serializeLabState(useLabStore.getState()).slice(0, 10))).toBeNull();
   });
 
+  it('shares locked phrases, custom rhythms and monitor levels without local samples', () => {
+    const store = useLabStore.getState();
+    store.setMelody({
+      enabled: true,
+      lockedSlots: ['slot-2'],
+      phrases: { 'slot-2': [null, 75, 86, null] },
+    });
+    store.setDrums({
+      enabled: true,
+      pattern: { ...store.drums.pattern, RIM: '0010001000100010' },
+    });
+    store.setMix('bass', { muted: true, volume: 0.33 });
+    const state = { ...useLabStore.getState(), sampleNames: { KICK: 'private.wav' } };
+    const restored = deserializeLabState(serializeLabState(state));
+    expect(restored).toEqual(extractSerializableState(state));
+    expect(restored).not.toHaveProperty('sampleNames');
+  });
+
+  it('opens legacy projects with both additional tracks disabled', () => {
+    const legacy = JSON.stringify(extractSerializableState(useLabStore.getState()),
+      (key, value) => ['drums', 'melody', 'mix'].includes(key) ? undefined : value);
+    const restored = deserializeLabState(btoa(legacy));
+    expect(restored?.melody.enabled).toBe(false);
+    expect(restored?.drums.enabled).toBe(false);
+    expect(restored?.mix.chords.volume).toBe(1);
+  });
+
   it('builds a share URL with ?p= and hydrates store from window.location.search', () => {
     const store = useLabStore.getState();
     store.loadPreset('midnight-loop');

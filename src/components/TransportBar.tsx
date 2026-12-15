@@ -69,6 +69,7 @@ export const TransportBar: React.FC = () => {
       bpm,
       useLabStore.getState().humanize,
       `${baseName}-${bpm}bpm.mid`,
+      useLabStore.getState(),
     );
     notify('MIDI exported');
   };

@@ -57,7 +57,31 @@ export interface Preset {
   readonly fx?: Partial<FxParams>;
 }
 
+export interface Melody {
+  enabled: boolean;
+  density: number;
+  style: 'sparse' | 'pentatonic' | 'arp';
+  seed: number;
+  lockedSlots: string[];
+  phrases: Record<string, (number | null)[]>;
+}
+
+export const channels = ['KICK', 'SNARE', 'RIM', 'CH', 'OH'] as const;
+export type Channel = (typeof channels)[number];
+export interface Drums {
+  enabled: boolean;
+  drumSwing: number;
+  snareLaybackMs: number;
+  pattern: Record<Channel, string>;
+}
+export const tracks = ['chords', 'bass', 'melody', 'drums'] as const;
+export type Track = (typeof tracks)[number];
+export type Mixer = Record<Track, { volume: number; muted: boolean }>;
+
 export interface SerializedLabState {
+  readonly melody: Melody;
+  readonly drums: Drums;
+  readonly mix: Mixer;
   readonly bpm: number;
   readonly key: string;
   readonly activePresetId: string | null;

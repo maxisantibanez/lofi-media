@@ -6,7 +6,7 @@ import {
 } from '../engine/voiceLeading';
 import { MAX_SLOTS, useLabStore } from '../store/useLabStore';
 
-export const ChordGrid: React.FC = () => {
+export const ChordGrid: React.FC<React.PropsWithChildren> = ({ children }) => {
   const slots = useLabStore((s) => s.slots);
   const voiceLeading = useLabStore((s) => s.voiceLeading);
   const selectedSlotId = useLabStore((s) => s.selectedSlotId);
@@ -30,8 +30,8 @@ export const ChordGrid: React.FC = () => {
   return (
     <section className="pads">
       <div className="rail">
+        {children}
         <h2>
-          Harmonic pads{' '}
           <em>
             {slots.length} / {MAX_SLOTS}
           </em>

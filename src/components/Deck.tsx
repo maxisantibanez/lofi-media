@@ -1,0 +1,266 @@
+import { useState, type PropsWithChildren } from 'react';
+import { Note } from 'tonal';
+import { melodyPhrase, melodyRange } from '../engine/melodyEngine';
+import { resolveProgression } from '../engine/voiceLeading';
+import { defaultMix, useLabStore } from '../store/useLabStore';
+import { tracks, type Melody } from '../types/music';
+import { ChordEditor } from './ChordEditor';
+import { ChordGrid } from './ChordGrid';
+import { DrumDeck } from './DrumDeck';
+import { KnobControl } from './KnobControl';
+import './deck.css';
+
+const modes = ['Chords', 'Melody', 'Drums', 'Mix'] as const;
+export function Deck() {
+  const [mode, select] = useState<(typeof modes)[number]>('Chords');
+  const nav = (
+    <nav aria-label="Deck modes">
+      {modes.map((name) => (
+        <button
+          className="key"
+          key={name}
+          aria-pressed={mode === name}
+          onClick={() => select(name)}
+        >
+          {name}
+        </button>
+      ))}
+    </nav>
+  );
+  switch (mode) {
+    case 'Chords':
+      return (
+        <>
+          <ChordEditor />
+          <ChordGrid>{nav}</ChordGrid>
+        </>
+      );
+    case 'Melody':
+      return <MelodyDeck>{nav}</MelodyDeck>;
+    case 'Drums':
+      return <DrumDeck>{nav}</DrumDeck>;
+    case 'Mix':
+      return <MixDeck>{nav}</MixDeck>;
+  }
+}
+
+export function MidiLabel() {
+  const melody = useLabStore((s) => s.melody.enabled);
+  const drums = useLabStore((s) => s.drums.enabled);
+  const names = ['CHORDS', 'BASS'];
+  if (melody) names.push('MELODY');
+  if (drums) names.push('DRUMS');
+  return (
+    <b>
+      {names.length}-TRACK MIDI &nbsp; / &nbsp; {names.join(' + ')}
+    </b>
+  );
+}
+
+const percent = (v: number) => Math.round(v * 100) + '%';
+
+function MelodyDeck({ children }: PropsWithChildren) {
+  const melody = useLabStore((s) => s.melody);
+  const slots = useLabStore((s) => s.slots);
+  const key = useLabStore((s) => s.key);
+  const vl = useLabStore((s) => s.voiceLeading);
+  const id = useLabStore((s) => s.selectedSlotId);
+  const cursor = useLabStore((s) =>
+    s.melody.enabled && s.slots[s.activeSlotIndex]?.id === id
+      ? s.playhead.melody
+      : -1,
+  );
+  const { setMelody, selectSlot, reroll } = useLabStore.getState();
+  const index = slots.findIndex((slot) => slot.id === id);
+  const chord = resolveProgression(slots, vl)[index];
+  const phrase = melodyPhrase(chord, key, melody);
+  const locked = melody.lockedSlots.includes(id);
+  const save = (notes: (number | null)[]) => ({
+    ...melody.phrases,
+    [id]: notes,
+  });
+  const toggleLock = () =>
+    setMelody({
+      phrases: save(phrase),
+      lockedSlots: locked
+        ? melody.lockedSlots.filter((slot) => slot !== id)
+        : [...melody.lockedSlots, id],
+    });
+
+  return (
+    <>
+      <section className="panel editor module">
+        <div className="rail">
+          <h2>Lo-Fi Bell</h2>
+          <button
+            className="key"
+            aria-pressed={melody.enabled}
+            onClick={() => setMelody({ enabled: !melody.enabled })}
+          >
+            Melody {melody.enabled ? 'on' : 'off'}
+          </button>
+        </div>
+        <div className="phrase-controls">
+          <KnobControl
+            label="Density"
+            min={0}
+            max={1}
+            step={0.01}
+            defaultValue={0.65}
+            value={melody.density}
+            formatValue={percent}
+            onChange={(density) => setMelody({ density })}
+          />
+          <div className="fields">
+            <label>
+              Style
+              <select
+                value={melody.style}
+                onChange={(e) =>
+                  setMelody({ style: e.target.value as Melody['style'] })
+                }
+              >
+                <option value="sparse">Sparse</option>
+                <option value="pentatonic">Pentatonic</option>
+                <option value="arp">Arp</option>
+              </select>
+            </label>
+            <button className="key" onClick={reroll}>
+              Re-roll #{melody.seed}
+            </button>
+          </div>
+        </div>
+        <div className="rail">
+          <h2>
+            Phrase{' '}
+            <em>
+              {index + 1} / {slots.length}
+            </em>
+          </h2>
+          <button className="key" aria-pressed={locked} onClick={toggleLock}>
+            {locked ? 'Locked' : 'Lock pad'}
+          </button>
+        </div>
+        <div className="phrase-pads">
+          {slots.map((slot) => (
+            <button
+              className="key"
+              key={slot.id}
+              aria-pressed={slot.id === id}
+              onClick={() => selectSlot(slot.id)}
+            >
+              {slot.symbol}
+              {melody.lockedSlots.includes(slot.id) ? ' *' : ''}
+            </button>
+          ))}
+        </div>
+      </section>
+      <section className="pads">
+        <div className="rail">
+          {children}
+          <small>
+            {chord.symbol} / {chord.muted ? 'Muted' : '1/8 steps'}
+          </small>
+        </div>
+        <div className="sequence notes" data-long={phrase.length > 8}>
+          {phrase.map((note, i) => (
+            <label
+              key={i}
+              data-current={cursor === i}
+              data-note={note !== null}
+            >
+              {String(i + 1).padStart(2, '0')}
+              <select
+                aria-label={'Note ' + (i + 1)}
+                value={note ?? ''}
+                onChange={(e) => {
+                  const next = phrase.slice();
+                  next[i] = e.target.value ? Number(e.target.value) : null;
+                  setMelody({ phrases: save(next) });
+                }}
+              >
+                <option value="">Rest</option>
+                {melodyRange.map((midi) => (
+                  <option key={midi} value={midi}>
+                    {Note.fromMidi(midi)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ))}
+        </div>
+      </section>
+    </>
+  );
+}
+
+function MixDeck({ children }: PropsWithChildren) {
+  const mix = useLabStore((s) => s.mix);
+  const melody = useLabStore((s) => s.melody.enabled);
+  const drums = useLabStore((s) => s.drums.enabled);
+  const { setMix, setMelody, setDrums } = useLabStore.getState();
+  return (
+    <>
+      <section className="panel editor module">
+        <div className="rail">
+          <h2>MIDI tracks</h2>
+          <em>FORMAT 1</em>
+        </div>
+        {tracks.map((track, i) => {
+          const enabled =
+            track === 'melody' ? melody : track === 'drums' ? drums : true;
+          return (
+            <div className="rail" key={track}>
+              <h2>{track}</h2>
+              <small>CH {track === 'drums' ? 10 : i + 1}</small>
+              <button
+                className="key"
+                disabled={i < 2}
+                aria-pressed={enabled}
+                onClick={() =>
+                  track === 'melody'
+                    ? setMelody({ enabled: !enabled })
+                    : setDrums({ enabled: !enabled })
+                }
+              >
+                {enabled ? 'On' : 'Off'}
+              </button>
+            </div>
+          );
+        })}
+        <small>Mute and volume affect monitoring only.</small>
+      </section>
+      <section className="pads">
+        <div className="rail">
+          {children}
+          <small>Monitor mix</small>
+        </div>
+        <div className="sequence mixer">
+          {tracks.map((track) => (
+            <div key={track}>
+              <KnobControl
+                size={84}
+                label={track}
+                min={0}
+                max={1}
+                step={0.01}
+                value={mix[track].volume}
+                defaultValue={defaultMix[track].volume}
+                formatValue={percent}
+                onChange={(volume) => setMix(track, { volume })}
+              />
+              <button
+                className="key"
+                aria-label={'Mute ' + track}
+                aria-pressed={mix[track].muted}
+                onClick={() => setMix(track, { muted: !mix[track].muted })}
+              >
+                {mix[track].muted ? 'Muted' : 'Mute'}
+              </button>
+            </div>
+          ))}
+        </div>
+      </section>
+    </>
+  );
+}

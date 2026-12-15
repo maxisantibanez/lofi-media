@@ -1,5 +1,15 @@
 import { create } from 'zustand';
 import { DEFAULT_FX, DEFAULT_HUMANIZE, PRESETS } from '../data/presets';
+import { defaultDrums } from '../engine/drumEngine';
+import { defaultMelody, reroll } from '../engine/melodyEngine';
+import {
+  channels,
+  tracks,
+  type Drums,
+  type Melody,
+  type Mixer,
+  type Track,
+} from '../types/music';
 import type {
   ChordSlot,
   FxParams,
@@ -14,6 +24,12 @@ export const MIN_BPM = 50;
 export const MAX_BPM = 160;
 
 export interface LabState extends SerializedLabState {
+  setMelody: (patch: Partial<Melody>) => void;
+  reroll: () => void;
+  setDrums: (patch: Partial<Drums>) => void;
+  setMix: (track: Track, patch: Partial<Mixer[Track]>) => void;
+  playhead: { drum: number; melody: number };
+  sampleNames: Partial<Record<(typeof channels)[number], string>>;
   readonly selectedSlotId: string;
   readonly activeSlotIndex: number;
   readonly isPlaying: boolean;
@@ -40,8 +56,18 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
+export const defaultMix: Mixer = {
+  chords: { volume: 1, muted: false },
+  bass: { volume: 1, muted: false },
+  melody: { volume: 0.75, muted: false },
+  drums: { volume: 0.85, muted: false },
+};
+
 function presetToInitialState(preset: Preset): SerializedLabState {
   return {
+    melody: defaultMelody,
+    drums: defaultDrums,
+    mix: defaultMix,
     bpm: preset.bpm,
     key: preset.key,
     activePresetId: preset.id,
@@ -57,7 +83,10 @@ function toBase64Url(bytes: Uint8Array): string {
   for (let i = 0; i < bytes.length; i++) {
     binary += String.fromCharCode(bytes[i]);
   }
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+  return btoa(binary)
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/g, '');
 }
 
 function fromBase64Url(encoded: string): Uint8Array {
@@ -71,8 +100,13 @@ function fromBase64Url(encoded: string): Uint8Array {
   return bytes;
 }
 
-export function extractSerializableState(state: SerializedLabState): SerializedLabState {
+export function extractSerializableState(
+  state: SerializedLabState,
+): SerializedLabState {
   return {
+    melody: state.melody,
+    drums: state.drums,
+    mix: state.mix,
     bpm: state.bpm,
     key: state.key,
     activePresetId: state.activePresetId,
@@ -94,7 +128,77 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-export function deserializeLabState(encoded: string): SerializedLabState | null {
+function readGroove(data: Record<string, unknown>, slots: ChordSlot[]) {
+  const m = data.melody ?? defaultMelody;
+  const d = data.drums ?? defaultDrums;
+  const levels = data.mix ?? defaultMix;
+  if (
+    !isRecord(m) ||
+    !isRecord(d) ||
+    !isRecord(levels) ||
+    typeof m.enabled !== 'boolean' ||
+    typeof m.seed !== 'number' ||
+    typeof m.density !== 'number' ||
+    !Array.isArray(m.lockedSlots) ||
+    !isRecord(m.phrases) ||
+    (m.style !== 'sparse' && m.style !== 'arp' && m.style !== 'pentatonic') ||
+    typeof d.enabled !== 'boolean' ||
+    typeof d.drumSwing !== 'number' ||
+    typeof d.snareLaybackMs !== 'number' ||
+    !isRecord(d.pattern)
+  )
+    return null;
+  const phrases: Melody['phrases'] = Object.create(null);
+  for (const { id } of slots) {
+    if (!Object.hasOwn(m.phrases, id)) continue;
+    const notes = m.phrases[id];
+    if (
+      !Array.isArray(notes) ||
+      notes.length > 32 ||
+      !notes.every(
+        (n) => n === null || (Number.isInteger(n) && n >= 67 && n <= 86),
+      )
+    )
+      return null;
+    phrases[id] = notes;
+  }
+  const melody: Melody = {
+    enabled: m.enabled,
+    seed: m.seed >>> 0,
+    density: clamp(m.density, 0, 1),
+    style: m.style,
+    phrases,
+    lockedSlots: m.lockedSlots.filter((id) => Object.hasOwn(phrases, id)),
+  };
+  const pattern = { ...defaultDrums.pattern };
+  for (const ch of channels) {
+    const row = d.pattern[ch];
+    if (typeof row !== 'string' || !/^[01]{16}$/.test(row)) return null;
+    pattern[ch] = row;
+  }
+  const drums: Drums = {
+    enabled: d.enabled,
+    pattern,
+    drumSwing: clamp(d.drumSwing, 0, 0.5),
+    snareLaybackMs: clamp(d.snareLaybackMs, 0, 30),
+  };
+  const mix = { ...defaultMix };
+  for (const track of tracks) {
+    const level = levels[track];
+    if (
+      !isRecord(level) ||
+      typeof level.volume !== 'number' ||
+      typeof level.muted !== 'boolean'
+    )
+      return null;
+    mix[track] = { volume: clamp(level.volume, 0, 1), muted: level.muted };
+  }
+  return { melody, drums, mix };
+}
+
+export function deserializeLabState(
+  encoded: string,
+): SerializedLabState | null {
   try {
     if (!encoded || encoded.length > 16384) return null;
     const bytes = fromBase64Url(encoded);
@@ -156,11 +260,16 @@ export function deserializeLabState(encoded: string): SerializedLabState | null 
       return null;
     }
 
+    const groove = readGroove(parsed, slots);
+    if (!groove) return null;
     return {
+      ...groove,
       bpm: Math.round(clamp(parsed.bpm, MIN_BPM, MAX_BPM)),
       key: parsed.key.slice(0, 32) || 'C Major',
       activePresetId:
-        typeof parsed.activePresetId === 'string' ? parsed.activePresetId : null,
+        typeof parsed.activePresetId === 'string'
+          ? parsed.activePresetId
+          : null,
       voiceLeading: parsed.voiceLeading,
       slots,
       humanize: {
@@ -182,7 +291,10 @@ export function deserializeLabState(encoded: string): SerializedLabState | null 
   }
 }
 
-export function buildShareUrl(state: SerializedLabState, baseUrl?: string): string {
+export function buildShareUrl(
+  state: SerializedLabState,
+  baseUrl?: string,
+): string {
   const encoded = serializeLabState(state);
   const originAndPath =
     baseUrl ??
@@ -199,6 +311,13 @@ const initialState = presetToInitialState(initialPreset);
 
 export const useLabStore = create<LabState>((set) => ({
   ...initialState,
+  sampleNames: {},
+  playhead: { drum: -1, melody: -1 },
+  setMelody: (patch) => set((s) => ({ melody: { ...s.melody, ...patch } })),
+  reroll: () => set((s) => ({ melody: reroll(s.melody) })),
+  setDrums: (patch) => set((s) => ({ drums: { ...s.drums, ...patch } })),
+  setMix: (track, patch) =>
+    set((s) => ({ mix: { ...s.mix, [track]: { ...s.mix[track], ...patch } } })),
   selectedSlotId: initialState.slots[0].id,
   activeSlotIndex: -1,
   isPlaying: false,
@@ -274,10 +393,19 @@ export const useLabStore = create<LabState>((set) => ({
       const selectedStillExists = nextSlots.some(
         (s) => s.id === state.selectedSlotId,
       );
+      const phrases = { ...state.melody.phrases };
+      delete phrases[slotId];
       return {
         activePresetId: null,
         slots: nextSlots,
-        selectedSlotId: selectedStillExists ? state.selectedSlotId : nextSlots[0].id,
+        melody: {
+          ...state.melody,
+          phrases,
+          lockedSlots: state.melody.lockedSlots.filter((id) => id !== slotId),
+        },
+        selectedSlotId: selectedStillExists
+          ? state.selectedSlotId
+          : nextSlots[0].id,
       };
     }),
 
