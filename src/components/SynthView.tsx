@@ -32,16 +32,6 @@ import {
 } from './synth/SynthVisuals';
 import './synth/synthView.css';
 
-const TRACK_TABS: ReadonlyArray<{
-  readonly id: SynthTrackId;
-  readonly label: string;
-  readonly voices: string;
-}> = [
-  { id: 'chords', label: 'CHORDS', voices: '8V' },
-  { id: 'melody', label: 'MELODY', voices: '6V' },
-  { id: 'bass', label: 'BASS', voices: '1V' },
-];
-
 const WAVETABLE_LABELS: Record<WavetableId, string> = {
   sine: 'Sine',
   triangle: 'Triangle',
@@ -91,24 +81,18 @@ const hzFmt = (v: number) =>
 const secFmt = (v: number) =>
   v < 0.1 ? `${Math.round(v * 1000)}ms` : `${v.toFixed(2)}s`;
 
-export const SynthView: React.FC = () => {
-  const track = useLabStore((s) => s.selectedSynthTrack);
-  const patch = useLabStore((s) => s.synths[s.selectedSynthTrack]);
-  const busFx = useLabStore((s) => s.fxRack[s.selectedSynthTrack]);
-
-  const setSelectedSynthTrack = useLabStore((s) => s.setSelectedSynthTrack);
+export const SynthView: React.FC<{ track: SynthTrackId }> = ({ track }) => {
+  const patch = useLabStore((s) => s.synths[track]);
   const resetSynthPatch = useLabStore((s) => s.resetSynthPatch);
   const updateSynthPatch = useLabStore((s) => s.updateSynthPatch);
   const addModRoute = useLabStore((s) => s.addModRoute);
   const updateModRoute = useLabStore((s) => s.updateModRoute);
   const removeModRoute = useLabStore((s) => s.removeModRoute);
   const setSynthMacro = useLabStore((s) => s.setSynthMacro);
-  const openBusFxRack = useLabStore((s) => s.openBusFxRack);
 
   const [activeEnv, setActiveEnv] = useState<'env1' | 'env2'>('env1');
   const [activeLfo, setActiveLfo] = useState<'lfo1' | 'lfo2'>('lfo1');
 
-  const enabledFxCount = busFx.filter((f) => f.enabled).length;
 
   const updateOsc = (
     key: 'oscA' | 'oscB',
@@ -275,20 +259,6 @@ export const SynthView: React.FC = () => {
     >
       {/* Top Toolbar */}
       <div className="panel synth-toolbar">
-        <div className="synth-track-tabs" role="group" aria-label="Synth track">
-          {TRACK_TABS.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              className="key"
-              aria-pressed={track === t.id}
-              onClick={() => setSelectedSynthTrack(t.id)}
-            >
-              {t.label} <em>{t.voices}</em>
-            </button>
-          ))}
-        </div>
-
         <label className="synth-preset-field">
           <span>Preset</span>
           <InstrumentSelect track={track} label="Synth preset"/>
@@ -312,13 +282,6 @@ export const SynthView: React.FC = () => {
           Audition
         </button>
 
-        <button
-          type="button"
-          className="key"
-          onClick={() => openBusFxRack(track)}
-        >
-          BUS FX ({enabledFxCount}) →
-        </button>
       </div>
 
       {/* Upper Row: OSC A | OSC B | SUB+NOISE+DRIFT | FILTER */}

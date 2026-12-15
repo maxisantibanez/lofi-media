@@ -17,6 +17,25 @@ describe('useLabStore', () => {
     window.history.replaceState({}, '', '/');
   });
 
+  it('remembers channel views, validates shortcuts and keeps focus out of shared music', () => {
+    const store = useLabStore.getState();
+    const snapshot = serializeLabState(store);
+    store.openSynthEditor('melody');
+    store.setActiveChannel('drums', 'synth');
+    expect(useLabStore.getState().channelSubView).toBe('main');
+    store.setChannelSubView('fx');
+    store.setActiveChannel('bass', 'main');
+    expect(useLabStore.getState().channelSubView).toBe('synth');
+    store.setActiveChannel('master');
+    expect(useLabStore.getState().channelSubView).toBe('fx');
+    store.setActiveChannel('mix');
+    store.setActiveChannel('melody');
+    expect(useLabStore.getState().channelSubView).toBe('synth');
+    store.setActiveChannel('drums');
+    expect(useLabStore.getState().channelSubView).toBe('fx');
+    expect(serializeLabState(useLabStore.getState())).toBe(snapshot);
+  });
+
   it('round-trips serialized state via Base64 URL-safe encoding', () => {
     const store = useLabStore.getState();
     store.setBpm(94);
@@ -225,8 +244,8 @@ describe('useLabStore', () => {
 
     // View jump + mixer pan/solo + master volume clamping
     store.openBusFxRack('melody');
-    expect(useLabStore.getState().activeView).toBe('fx');
-    expect(useLabStore.getState().selectedFxBus).toBe('melody');
+    expect(useLabStore.getState().channelSubView).toBe('fx');
+    expect(useLabStore.getState().activeChannel).toBe('melody');
 
     store.setMix('melody', { pan: -1.8, solo: true });
     expect(useLabStore.getState().mix.melody.pan).toBe(-1);

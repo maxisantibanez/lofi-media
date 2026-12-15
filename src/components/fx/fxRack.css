@@ -18,51 +18,36 @@
   font: 600 11px Jet;
 }
 
-.fx-bus-tabs {
+.master-controls,
+.master-controls label {
   display: flex;
   align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.fx-bus-btn {
-  gap: 6px !important;
-  height: 30px !important;
-  padding: 0 10px !important;
-}
-
-.fx-bus-btn i {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #1a1b1e;
-  box-shadow: inset 0 1px 2px #0008;
-}
-
-.fx-bus-btn i[data-hot='true'] {
-  background: #ff9c4f;
-  box-shadow: 0 0 7px #ff802f;
-}
-
-.fx-bus-btn[data-muted='true'] span {
-  opacity: 0.52;
-  text-decoration: line-through;
-}
-
-.fx-bus-count {
-  font-style: normal;
-  font-size: 9.5px;
+  gap: 8px;
+  font: 600 10px Jet;
+  text-transform: uppercase;
   color: var(--ink);
-  opacity: 0.85;
 }
-
-.fx-route-readout {
-  margin-right: auto;
-  font-size: 10px;
-  letter-spacing: 0.08em;
-  color: var(--ink);
-  white-space: nowrap;
+.master-controls input {
+  accent-color: var(--led);
+  width: clamp(76px, 11vw, 140px);
+}
+.master-controls em {
+  width: 8ch;
+  text-align: right;
+}
+.master-controls .key[aria-pressed='true'] {
+  color: #ff8679;
+  background: #52231f;
+}
+@media (max-width: 600px) {
+  .fx-rack-toolbar .chain-preset {
+    flex-basis: 100%;
+    min-width: 0;
+  }
+  .fx-rack-toolbar .key:not(.master-controls .key) {
+    flex: 1;
+    height: 34px;
+  }
 }
 
 .fx-add-btn {
@@ -940,7 +925,8 @@
   .fx-rack-view {
     padding: 10px;
   }
-  .fx-route-readout {
-    display: none;
+  .master-controls {
+    flex-basis: 100%;
+    justify-content: space-between;
   }
 }

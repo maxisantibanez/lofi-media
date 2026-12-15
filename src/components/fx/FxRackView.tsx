@@ -2,26 +2,29 @@ import React, { useEffect, useRef, useState } from 'react';
 import { chainPresets } from '../../data/fxPresets';
 import { FX_PLUGINS_BY_CATEGORY } from '../../engine/fx/fxRegistry';
 import { MAX_FX_PER_BUS, useLabStore } from '../../store/useLabStore';
-import { FX_BUS_IDS, type FxBusId } from '../../types/fx';
-import { tracks, type Track } from '../../types/music';
+import type { FxBusId } from '../../types/fx';
 import { FxPluginModule } from './FxPluginModule';
 import './fxRack.css';
 
-const BUS_META: Record<FxBusId, { label: string; route: string }> = {
-  chords: { label: 'CHORDS', route: 'RHODES → CHORDS BUS → MASTER' },
-  bass: { label: 'BASS', route: 'SUB BASS → BASS BUS → MASTER' },
-  melody: { label: 'MELODY', route: 'LEAD SYNTH → MELODY BUS → MASTER' },
-  drums: { label: 'DRUMS', route: 'LO-FI KIT → DRUMS BUS → MASTER' },
-  master: { label: 'MASTER', route: 'SUMMED MIX → MASTER BUS → LIMITER' },
-};
-
-export const FxRackView: React.FC = () => {
-  const selectedBus = useLabStore((s) => s.selectedFxBus);
-  const fxRack = useLabStore((s) => s.fxRack);
-  const mix = useLabStore((s) => s.mix);
+function MasterControls() {
   const masterMix = useLabStore((s) => s.masterMix);
+  const setMasterMix = useLabStore((s) => s.setMasterMix);
+  return (
+    <div className="master-controls">
+      <label>Output
+        <input type="range" min={0} max={1.25} step={0.01} value={masterMix.volume}
+          onChange={(e) => setMasterMix({ volume: e.target.valueAsNumber })} />
+        <em>{masterMix.volume ? `${(20 * Math.log10(masterMix.volume)).toFixed(1)} dB` : '-inf dB'}</em>
+      </label>
+      <button type="button" className="key" aria-pressed={masterMix.muted}
+        onClick={() => setMasterMix({ muted: !masterMix.muted })}>Mute</button>
+    </div>
+  );
+}
 
-  const setSelectedFxBus = useLabStore((s) => s.setSelectedFxBus);
+export function FxRackView({ selectedBus }: { selectedBus: FxBusId }) {
+  const label = selectedBus.toUpperCase();
+  const chain = useLabStore((s) => s.fxRack[selectedBus]);
   const addFx = useLabStore((s) => s.addFx);
   const resetFxRack = useLabStore((s) => s.resetFxRack);
 
@@ -29,7 +32,6 @@ export const FxRackView: React.FC = () => {
   const drawerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
 
-  const chain = fxRack[selectedBus] ?? [];
   const canAddMore = chain.length < MAX_FX_PER_BUS;
 
   useEffect(() => {
@@ -58,43 +60,14 @@ export const FxRackView: React.FC = () => {
     };
   }, [drawerOpen]);
 
-  const isBusMuted = (bus: FxBusId) => {
-    if (bus === 'master') return masterMix.muted;
-    const t = bus as Track;
-    const anySolo = tracks.some((tr) => mix[tr].solo);
-    return mix[t].muted || (anySolo && !mix[t].solo);
-  };
-
   return (
     <section
       className="workspace-view fx-rack-view panel"
       aria-label="DAW FX Rack console"
     >
       <div className="rail fx-rack-toolbar">
-        <div
-          className="fx-bus-tabs"
-          role="group"
-          aria-label="Effect bus selector"
-        >
-          {FX_BUS_IDS.map((bus) => {
-            const items = fxRack[bus] ?? [];
-            const enabledCount = items.filter((i) => i.enabled).length;
-            return (
-              <button
-                key={bus}
-                type="button"
-                className="key fx-bus-btn"
-                aria-pressed={selectedBus === bus}
-                data-muted={String(isBusMuted(bus))}
-                onClick={() => setSelectedFxBus(bus)}
-              >
-                <i data-hot={String(enabledCount > 0)} />
-                <span>{BUS_META[bus].label}</span>
-                <em className="fx-bus-count">{items.length}</em>
-              </button>
-            );
-          })}
-        </div>
+        <h2>Insert chain <em>{chain.length} / {MAX_FX_PER_BUS}</em></h2>
+        {selectedBus === 'master' && <MasterControls />}
 
         <select
           aria-label="Chain preset"
@@ -147,11 +120,11 @@ export const FxRackView: React.FC = () => {
           ref={drawerRef}
           className="fx-drawer"
           role="dialog"
-          aria-label={`Add effect to ${BUS_META[selectedBus].label} bus`}
+          aria-label={`Add effect to ${label} bus`}
         >
           <div className="fx-drawer-head">
             <span>
-              INSERT INTO <strong>{BUS_META[selectedBus].label}</strong>
+              INSERT INTO <strong>{label}</strong>
             </span>
             <small>
               {chain.length} / {MAX_FX_PER_BUS} SLOTS
@@ -204,7 +177,7 @@ export const FxRackView: React.FC = () => {
         {chain.length === 0 ? (
           <div className="fx-empty-chain">
             <strong>
-              {BUS_META[selectedBus].label} BUS — DIRECT DRY SIGNAL
+              {label} BUS — DIRECT DRY SIGNAL
             </strong>
             <p>
               No insert effects active on this bus. Click <b>+ ADD FX</b> to
@@ -222,7 +195,7 @@ export const FxRackView: React.FC = () => {
           <div className="fx-chain-strip">
             <div className="fx-endpoint-tag">
               <small>IN</small>
-              <span>{BUS_META[selectedBus].label}</span>
+              <span>{label}</span>
             </div>
             {chain.map((inst, index) => (
               <React.Fragment key={inst.id}>
@@ -264,4 +237,4 @@ export const FxRackView: React.FC = () => {
       </div>
     </section>
   );
-};
+}

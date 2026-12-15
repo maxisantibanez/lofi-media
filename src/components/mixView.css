@@ -62,6 +62,17 @@
   font-size: 9px;
 }
 
+.strip-head h3 button {
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+}
+
+.strip-head h3 button:hover,
+.strip-head h3 button:focus-visible {
+  color: var(--led);
+}
+
 .strip-midi-btn {
   height: 24px !important;
   padding: 0 8px !important;

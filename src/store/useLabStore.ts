@@ -31,8 +31,6 @@ import {
   type FxInstance,
   type FxPluginType,
   type FxRackState,
-  type PerformDeckMode,
-  type StudioView,
   type SynthTrackId,
 } from '../types/fx';
 import {
@@ -64,6 +62,18 @@ export const MIN_BPM = 50;
 export const MAX_BPM = 160;
 export const MAX_FX_PER_BUS = 10;
 
+export const STUDIO_CHANNELS = [...FX_BUS_IDS, 'mix'] as const;
+export type StudioChannel = (typeof STUDIO_CHANNELS)[number];
+export type ChannelSubView = 'main' | 'synth' | 'fx';
+export const CHANNEL_VIEWS: Record<StudioChannel, readonly ChannelSubView[]> = {
+  chords: ['main', 'synth', 'fx'],
+  bass: ['synth', 'fx'],
+  melody: ['main', 'synth', 'fx'],
+  drums: ['main', 'fx'],
+  master: ['fx'],
+  mix: [],
+};
+
 export interface LiveNoteInfo {
   readonly note: string;
   readonly keycap: string;
@@ -76,14 +86,11 @@ export interface LabState extends SerializedLabState {
   setDrums: (patch: Partial<Drums>) => void;
   setMix: (track: Track, patch: Partial<Mixer[Track]>) => void;
   setMasterMix: (patch: Partial<MasterMix>) => void;
-  activeView: StudioView;
-  performDeckMode: PerformDeckMode;
-  selectedFxBus: FxBusId;
-  selectedSynthTrack: SynthTrackId;
-  setActiveView: (view: StudioView) => void;
-  setPerformDeckMode: (mode: PerformDeckMode) => void;
-  setSelectedFxBus: (bus: FxBusId) => void;
-  setSelectedSynthTrack: (track: SynthTrackId) => void;
+  activeChannel: StudioChannel;
+  channelSubView: ChannelSubView;
+  lastViews: Partial<Record<StudioChannel, ChannelSubView>>;
+  setActiveChannel: (channel: StudioChannel, view?: ChannelSubView) => void;
+  setChannelSubView: (view: ChannelSubView) => void;
   openBusFxRack: (bus: FxBusId) => void;
   openSynthEditor: (track: SynthTrackId) => void;
   addFx: (bus: FxBusId, type: FxPluginType) => void;
@@ -789,14 +796,13 @@ export function buildShareUrl(
 const initialPreset = PRESETS[0];
 const initialState = presetToInitialState(initialPreset);
 
-export const useLabStore = create<LabState>((set) => ({
+export const useLabStore = create<LabState>((set, get) => ({
   ...initialState,
   sampleNames: {},
   playhead: { drum: -1, melody: -1 },
-  activeView: 'perform',
-  performDeckMode: 'Chords',
-  selectedFxBus: 'master',
-  selectedSynthTrack: 'chords',
+  activeChannel: 'chords',
+  channelSubView: 'main',
+  lastViews: {},
   keyboardPlayEnabled: false,
   keyboardScaleMode: 'pentatonic',
   keyboardBaseOctave: 4,
@@ -852,13 +858,22 @@ export const useLabStore = create<LabState>((set) => ({
             : s.masterMix.volume,
       },
     })),
-  setActiveView: (activeView) => set({ activeView }),
-  setPerformDeckMode: (performDeckMode) => set({ performDeckMode }),
-  setSelectedFxBus: (selectedFxBus) => set({ selectedFxBus }),
-  setSelectedSynthTrack: (selectedSynthTrack) => set({ selectedSynthTrack }),
-  openBusFxRack: (selectedFxBus) => set({ selectedFxBus, activeView: 'fx' }),
-  openSynthEditor: (selectedSynthTrack) =>
-    set({ selectedSynthTrack, activeView: 'synth' }),
+  setActiveChannel: (activeChannel, view) =>
+    set((s) => {
+      const valid = CHANNEL_VIEWS[activeChannel];
+      const requested = view ?? s.lastViews[activeChannel];
+      const channelSubView = requested && valid.includes(requested)
+        ? requested : valid[0] ?? 'main';
+      if (activeChannel === s.activeChannel && channelSubView === s.channelSubView) return s;
+      return {
+        activeChannel,
+        channelSubView,
+        lastViews: { ...s.lastViews, [activeChannel]: channelSubView },
+      };
+    }),
+  setChannelSubView: (view) => get().setActiveChannel(get().activeChannel, view),
+  openBusFxRack: (bus) => get().setActiveChannel(bus, 'fx'),
+  openSynthEditor: (track) => get().setActiveChannel(track, 'synth'),
   addFx: (bus, type) =>
     set((s) => {
       const current = s.fxRack[bus] ?? [];

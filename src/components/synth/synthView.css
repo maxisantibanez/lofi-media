@@ -12,30 +12,6 @@
   flex-wrap: wrap;
 }
 
-.synth-track-tabs {
-  display: flex;
-  gap: 5px;
-}
-
-.synth-track-tabs .key {
-  height: 29px;
-  padding: 0 10px;
-  font-size: 10.5px;
-}
-
-.synth-track-tabs .key[aria-pressed='true'] {
-  color: var(--led);
-  border-color: #c3753c;
-  background: linear-gradient(#482d20, #2b211d);
-  box-shadow: var(--groove);
-}
-
-.synth-track-tabs em {
-  font-style: normal;
-  font-size: 9px;
-  opacity: 0.85;
-}
-
 .synth-preset-field {
   position: relative;
   display: flex;

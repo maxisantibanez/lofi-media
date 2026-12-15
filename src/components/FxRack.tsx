@@ -95,7 +95,7 @@ export const FxRack: React.FC = () => {
             onClick={() => openBusFxRack('master')}
             title="Open modular FX Rack for Master bus"
           >
-            FX RACK →
+            OPEN MASTER →
           </button>
         </div>
 

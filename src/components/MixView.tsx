@@ -181,6 +181,7 @@ const BusInsertPills: React.FC<{
 
 export const MixView: React.FC = () => {
   const mix = useLabStore((s) => s.mix);
+  const select = useLabStore((s) => s.setActiveChannel);
   const masterMix = useLabStore((s) => s.masterMix);
   const fxRack = useLabStore((s) => s.fxRack);
   const melodyEnabled = useLabStore((s) => s.melody.enabled);
@@ -266,7 +267,9 @@ export const MixView: React.FC = () => {
             >
               <header className="strip-head">
                 <div>
-                  <h3>{trackMeta[track].title}</h3>
+                  <h3><button type="button" onClick={() => select(track, 'main')}>
+                    {trackMeta[track].title}
+                  </button></h3>
                   <small>{trackMeta[track].ch}</small>
                 </div>
                 {midiToggleable ? (
@@ -363,7 +366,7 @@ export const MixView: React.FC = () => {
         >
           <header className="strip-head">
             <div>
-              <h3>MASTER</h3>
+              <h3><button type="button" onClick={() => select('master', 'fx')}>MASTER</button></h3>
               <small>MAIN BUS</small>
             </div>
             <span className="strip-live-tag cyan">LIMITER</span>

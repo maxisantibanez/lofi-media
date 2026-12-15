@@ -1,4 +1,4 @@
-import { useMemo, useRef, type PropsWithChildren } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { Note } from 'tonal';
 import { audioEngine } from '../engine/audioEngine';
 import {
@@ -12,7 +12,6 @@ import { melodyPhrase, melodyRange } from '../engine/melodyEngine';
 import { InstrumentSelect } from './Library';
 import { resolveProgression } from '../engine/voiceLeading';
 import { useLabStore } from '../store/useLabStore';
-import type { PerformDeckMode } from '../types/fx';
 import {
   type Melody,
 } from '../types/music';
@@ -22,43 +21,22 @@ import { DrumDeck } from './DrumDeck';
 import { KnobControl } from './KnobControl';
 import './deck.css';
 
-const modes = ['Chords', 'Melody', 'Drums'] as const satisfies readonly PerformDeckMode[];
 export function Deck() {
-  const mode = useLabStore((s) => s.performDeckMode);
-  const select = useLabStore((s) => s.setPerformDeckMode);
-  const nav = (
-    <nav aria-label="Deck modes">
-      {modes.map((name) => (
-        <button
-          type="button"
-          className="key"
-          key={name}
-          aria-pressed={mode === name}
-          onClick={() => {
-            if (name !== mode) {
-              audioEngine.releaseAllLiveMelody();
-              useLabStore.getState().clearLiveKeys();
-              select(name);
-            }
-          }}
-        >
-          {name}
-        </button>
-      ))}
-    </nav>
-  );
-  switch (mode) {
-    case 'Chords':
+  const channel = useLabStore((s) => s.activeChannel);
+  switch (channel) {
+    case 'chords':
       return (
         <>
           <ChordEditor />
-          <ChordGrid>{nav}</ChordGrid>
+          <ChordGrid><h2>Harmonic pads</h2></ChordGrid>
         </>
       );
-    case 'Melody':
-      return <MelodyDeck>{nav}</MelodyDeck>;
-    case 'Drums':
-      return <DrumDeck>{nav}</DrumDeck>;
+    case 'melody':
+      return <MelodyDeck />;
+    case 'drums':
+      return <DrumDeck><h2>Step sequencer</h2></DrumDeck>;
+    default:
+      return null;
   }
 }
 
@@ -86,8 +64,9 @@ const SCALE_PILLS: ReadonlyArray<{
   { id: 'blues', label: 'BLUES' },
 ];
 
-function MelodyDeck({ children }: PropsWithChildren) {
+function MelodyDeck() {
   const melody = useLabStore((s) => s.melody);
+  const activeInstrumentLabel = useLabStore((s) => s.synths.melody.name);
   const slots = useLabStore((s) => s.slots);
   const key = useLabStore((s) => s.key);
   const vl = useLabStore((s) => s.voiceLeading);
@@ -130,6 +109,16 @@ function MelodyDeck({ children }: PropsWithChildren) {
   const pointerHeldRef = useRef<Map<number, { code: string; note: string }>>(
     new Map(),
   );
+  useEffect(() => {
+    const held = pointerHeldRef.current;
+    return () => {
+      for (const { code, note } of held.values()) {
+        setLiveKeyActive(code, false);
+        audioEngine.triggerLiveMelodyRelease(note);
+      }
+      held.clear();
+    };
+  }, [setLiveKeyActive]);
 
   const scaleLayout = useMemo(
     () =>
@@ -183,7 +172,6 @@ function MelodyDeck({ children }: PropsWithChildren) {
     audioEngine.triggerLiveMelodyRelease(held.note);
   };
 
-  const activeInstrumentLabel = useLabStore(s=>s.synths.melody.name);
 
   return (
     <>
@@ -363,7 +351,7 @@ function MelodyDeck({ children }: PropsWithChildren) {
 
       <section className="pads">
         <div className="rail">
-          {children}
+          <h2>Melody steps</h2>
           <small>
             {lastLiveNote
               ? `${lastLiveNote.keycap} → ${lastLiveNote.note} · DEG ${lastLiveNote.degree}`
