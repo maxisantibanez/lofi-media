@@ -75,6 +75,8 @@ class AudioEngine {
   private delay?: Tone.FeedbackDelay;
   private step = 0;
   private beatCursor: StepCursor = { slotIndex: 0, beatsElapsed: 0 };
+  private liveHeldNotes = new Set<string>();
+  private pendingLiveReleases = new Set<string>();
 
   private syncMix(mix: Mixer) {
     for (const [track, bus] of this.buses) {
@@ -83,28 +85,33 @@ class AudioEngine {
     }
   }
 
+  private ensureBell() {
+    if (this.bell) return;
+    const melodyBus = this.buses.get('melody');
+    if (!melodyBus) return;
+    this.bell = new Tone.PolySynth(Tone.FMSynth, {
+      volume: -12,
+      harmonicity: 2,
+      modulationIndex: 2.4,
+      envelope: { attack: 0.012, decay: 0.48, sustain: 0.09, release: 0.55 },
+      modulationEnvelope: {
+        attack: 0.006,
+        decay: 0.23,
+        sustain: 0.01,
+        release: 0.18,
+      },
+    });
+    this.delay = new Tone.FeedbackDelay({
+      delayTime: '8n.',
+      feedback: 0.19,
+      wet: 0.14,
+    });
+    this.bell.chain(this.delay, melodyBus);
+  }
+
   private prepareVoices() {
     const { melody, drums } = useLabStore.getState();
-    if (melody.enabled && !this.bell) {
-      this.bell = new Tone.PolySynth(Tone.FMSynth, {
-        volume: -12,
-        harmonicity: 2,
-        modulationIndex: 2.4,
-        envelope: { attack: 0.012, decay: 0.48, sustain: 0.09, release: 0.55 },
-        modulationEnvelope: {
-          attack: 0.006,
-          decay: 0.23,
-          sustain: 0.01,
-          release: 0.18,
-        },
-      });
-      this.delay = new Tone.FeedbackDelay({
-        delayTime: '8n.',
-        feedback: 0.19,
-        wet: 0.14,
-      });
-      this.bell.chain(this.delay, this.buses.get('melody')!);
-    }
+    if (melody.enabled) this.ensureBell();
     if (drums.enabled) this.getKit();
   }
 
@@ -469,6 +476,7 @@ class AudioEngine {
   }
 
   stop(): void {
+    this.releaseAllLiveMelody();
     if (this.initialized) {
       const transport = Tone.getTransport();
       transport.stop();
@@ -512,6 +520,44 @@ class AudioEngine {
     }
   }
 
+  async triggerLiveMelodyAttack(note: string, velocity = 0.78): Promise<void> {
+    this.pendingLiveReleases.delete(note);
+    this.liveHeldNotes.add(note);
+
+    await this.ensureInitialized();
+    this.ensureBell();
+    this.syncMix(useLabStore.getState().mix);
+
+    if (this.pendingLiveReleases.has(note)) {
+      this.pendingLiveReleases.delete(note);
+      this.liveHeldNotes.delete(note);
+      this.bell?.triggerAttackRelease(note, 0.22, Tone.now(), velocity);
+      return;
+    }
+
+    if (!this.liveHeldNotes.has(note)) return;
+    this.bell?.triggerAttack(note, Tone.now(), velocity);
+  }
+
+  triggerLiveMelodyRelease(note: string): void {
+    if (!this.initialized || !this.bell) {
+      if (this.liveHeldNotes.has(note)) {
+        this.pendingLiveReleases.add(note);
+      }
+      this.liveHeldNotes.delete(note);
+      return;
+    }
+    this.liveHeldNotes.delete(note);
+    this.pendingLiveReleases.delete(note);
+    this.bell.triggerRelease(note, Tone.now());
+  }
+
+  releaseAllLiveMelody(): void {
+    this.liveHeldNotes.clear();
+    this.pendingLiveReleases.clear();
+    this.bell?.releaseAll();
+  }
+
   async previewChord(slotId: string): Promise<void> {
     await this.ensureInitialized();
     const state = useLabStore.getState();
@@ -545,6 +591,7 @@ class AudioEngine {
   }
 
   dispose(): void {
+    this.releaseAllLiveMelody();
     this.stop();
     this.kitGeneration++;
     this.bell?.dispose();

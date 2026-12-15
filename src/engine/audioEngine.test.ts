@@ -25,6 +25,12 @@ const mockState = vi.hoisted(() => ({
   }>,
   destinationMock: { id: 'destination' },
   analyserConnections: [] as unknown[],
+  bellCalls: {
+    triggerAttack: [] as Array<[unknown, unknown, unknown]>,
+    triggerRelease: [] as Array<[unknown, unknown]>,
+    triggerAttackRelease: [] as Array<[unknown, unknown, unknown, unknown]>,
+    releaseAll: 0,
+  },
 }));
 
 vi.mock('tone', () => {
@@ -86,15 +92,27 @@ vi.mock('tone', () => {
 
   const makeSimpleNode = () => ({
     connect: vi.fn(),
+    chain: vi.fn(),
     dispose: vi.fn(),
     frequency: { rampTo: vi.fn(), value: 1000 },
     depth: { rampTo: vi.fn(), value: 0 },
     wet: { rampTo: vi.fn(), value: 0 },
     ready: Promise.resolve(),
     volume: { value: 0 },
-    triggerAttackRelease: vi.fn(),
-    triggerRelease: vi.fn(),
-    releaseAll: vi.fn(),
+    triggerAttack: vi.fn((...args: [unknown, unknown, unknown]) => {
+      mockState.bellCalls.triggerAttack.push(args);
+    }),
+    triggerAttackRelease: vi.fn(
+      (...args: [unknown, unknown, unknown, unknown]) => {
+        mockState.bellCalls.triggerAttackRelease.push(args);
+      },
+    ),
+    triggerRelease: vi.fn((...args: [unknown, unknown]) => {
+      mockState.bellCalls.triggerRelease.push(args);
+    }),
+    releaseAll: vi.fn(() => {
+      mockState.bellCalls.releaseAll += 1;
+    }),
   });
 
   const transport = {
@@ -115,6 +133,15 @@ vi.mock('tone', () => {
     FMSynth: class {},
     PolySynth: vi.fn(() => makeSimpleNode()),
     MonoSynth: vi.fn(() => makeSimpleNode()),
+    MembraneSynth: vi.fn(() => makeSimpleNode()),
+    NoiseSynth: vi.fn(() => makeSimpleNode()),
+    Synth: vi.fn(() => makeSimpleNode()),
+    MetalSynth: vi.fn(() => makeSimpleNode()),
+    Player: vi.fn(() => makeSimpleNode()),
+    FeedbackDelay: vi.fn(() => makeSimpleNode()),
+    Frequency: vi.fn((midi: number) => ({
+      toFrequency: () => 440 * Math.pow(2, (midi - 69) / 12),
+    })),
     Filter: vi.fn(() => makeSimpleNode()),
     Vibrato: vi.fn(() => makeSimpleNode()),
     Reverb: vi.fn(() => makeSimpleNode()),
@@ -139,6 +166,10 @@ describe('audioEngine audit', () => {
     mockState.noiseInstances.length = 0;
     mockState.gainInstances.length = 0;
     mockState.analyserConnections.length = 0;
+    mockState.bellCalls.triggerAttack.length = 0;
+    mockState.bellCalls.triggerRelease.length = 0;
+    mockState.bellCalls.triggerAttackRelease.length = 0;
+    mockState.bellCalls.releaseAll = 0;
     useLabStore.getState().loadPreset('late-night-walk');
   });
 
@@ -203,5 +234,27 @@ describe('audioEngine audit', () => {
       expect(gainNode.gain.setValueAtTime).toHaveBeenCalledWith(0, 10);
       expect(gainNode.gain.value).toBe(0);
     }
+  });
+
+  it('triggers and releases live melody notes in Standby and Play without stuck notes', async () => {
+    // Fast tap in Standby before initialization finishes
+    const tapPromise = audioEngine.triggerLiveMelodyAttack('C5', 0.8);
+    audioEngine.triggerLiveMelodyRelease('C5');
+    await tapPromise;
+    expect(mockState.bellCalls.triggerAttackRelease).toHaveLength(1);
+    expect(mockState.bellCalls.triggerAttackRelease[0][0]).toBe('C5');
+
+    // Sustained polyphonic notes in Standby and during Play
+    await audioEngine.triggerLiveMelodyAttack('E5', 0.78);
+    await audioEngine.start();
+    await audioEngine.triggerLiveMelodyAttack('G5', 0.78);
+    expect(mockState.bellCalls.triggerAttack).toHaveLength(2);
+
+    audioEngine.triggerLiveMelodyRelease('E5');
+    expect(mockState.bellCalls.triggerRelease).toHaveLength(1);
+    expect(mockState.bellCalls.triggerRelease[0][0]).toBe('E5');
+
+    audioEngine.releaseAllLiveMelody();
+    expect(mockState.bellCalls.releaseAll).toBeGreaterThanOrEqual(1);
   });
 });

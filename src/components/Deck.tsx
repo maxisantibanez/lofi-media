@@ -1,5 +1,13 @@
-import { useState, type PropsWithChildren } from 'react';
+import { useMemo, useRef, useState, type PropsWithChildren } from 'react';
 import { Note } from 'tonal';
+import { audioEngine } from '../engine/audioEngine';
+import {
+  MAX_KEYBOARD_OCTAVE,
+  MIN_KEYBOARD_OCTAVE,
+  buildKeyboardScaleMap,
+  type KeyboardScaleMode,
+  type ScaleKeyMapping,
+} from '../engine/keyboardScale';
 import { melodyPhrase, melodyRange } from '../engine/melodyEngine';
 import { resolveProgression } from '../engine/voiceLeading';
 import { defaultMix, useLabStore } from '../store/useLabStore';
@@ -21,7 +29,13 @@ export function Deck() {
           className="key"
           key={name}
           aria-pressed={mode === name}
-          onClick={() => select(name)}
+          onClick={() => {
+            if (name !== mode) {
+              audioEngine.releaseAllLiveMelody();
+              useLabStore.getState().clearLiveKeys();
+              select(name);
+            }
+          }}
         >
           {name}
         </button>
@@ -60,12 +74,28 @@ export function MidiLabel() {
 
 const percent = (v: number) => Math.round(v * 100) + '%';
 
+const SCALE_PILLS: ReadonlyArray<{
+  readonly id: KeyboardScaleMode;
+  readonly label: string;
+}> = [
+  { id: 'pentatonic', label: 'PENTA' },
+  { id: 'diatonic', label: 'SCALE' },
+  { id: 'blues', label: 'BLUES' },
+];
+
 function MelodyDeck({ children }: PropsWithChildren) {
   const melody = useLabStore((s) => s.melody);
   const slots = useLabStore((s) => s.slots);
   const key = useLabStore((s) => s.key);
   const vl = useLabStore((s) => s.voiceLeading);
   const id = useLabStore((s) => s.selectedSlotId);
+  const keyboardPlayEnabled = useLabStore((s) => s.keyboardPlayEnabled);
+  const keyboardScaleMode = useLabStore((s) => s.keyboardScaleMode);
+  const keyboardBaseOctave = useLabStore((s) => s.keyboardBaseOctave);
+  const keyboardRecordEnabled = useLabStore((s) => s.keyboardRecordEnabled);
+  const activeLiveKeyCodes = useLabStore((s) => s.activeLiveKeyCodes);
+  const lastLiveNote = useLabStore((s) => s.lastLiveNote);
+
   const index = slots.findIndex((slot) => slot.id === id);
   const safeIndex = index >= 0 ? index : 0;
   const activeSlot = slots[safeIndex];
@@ -75,7 +105,29 @@ function MelodyDeck({ children }: PropsWithChildren) {
       ? s.playhead.melody
       : -1,
   );
-  const { setMelody, selectSlot, reroll } = useLabStore.getState();
+  const {
+    setMelody,
+    selectSlot,
+    reroll,
+    setKeyboardPlayEnabled,
+    setKeyboardScaleMode,
+    setKeyboardBaseOctave,
+    setKeyboardRecordEnabled,
+    setLiveKeyActive,
+    clearMelodyPhrases,
+    recordLiveMelodyStep,
+  } = useLabStore.getState();
+
+  const pointerHeldRef = useRef<Map<number, { code: string; note: string }>>(
+    new Map(),
+  );
+
+  const scaleLayout = useMemo(
+    () =>
+      buildKeyboardScaleMap(key, keyboardScaleMode, keyboardBaseOctave),
+    [key, keyboardScaleMode, keyboardBaseOctave],
+  );
+
   const chord = resolveProgression(slots, vl)[safeIndex];
   if (!chord || !activeSlot) return null;
   const phrase = melodyPhrase(chord, key, melody);
@@ -92,11 +144,51 @@ function MelodyDeck({ children }: PropsWithChildren) {
         : [...melody.lockedSlots, activeId],
     });
 
+  const handleMiniKeyDown = (
+    e: React.PointerEvent<HTMLButtonElement>,
+    mapping: ScaleKeyMapping,
+  ) => {
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    pointerHeldRef.current.set(e.pointerId, {
+      code: mapping.code,
+      note: mapping.note,
+    });
+    setLiveKeyActive(mapping.code, true, {
+      note: mapping.note,
+      keycap: mapping.keycap,
+      degree: mapping.degree,
+    });
+    void audioEngine.triggerLiveMelodyAttack(mapping.note);
+    recordLiveMelodyStep(mapping.midi);
+  };
+
+  const handleMiniKeyRelease = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const held = pointerHeldRef.current.get(e.pointerId);
+    if (!held) return;
+    pointerHeldRef.current.delete(e.pointerId);
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    setLiveKeyActive(held.code, false);
+    audioEngine.triggerLiveMelodyRelease(held.note);
+  };
+
   return (
     <>
-      <section className="panel editor module">
+      <section className="panel editor module melody-panel">
         <div className="rail">
           <h2>Lo-Fi Bell</h2>
+          <button
+            type="button"
+            className="key kb-toggle"
+            aria-pressed={keyboardPlayEnabled}
+            onClick={() => setKeyboardPlayEnabled(!keyboardPlayEnabled)}
+            title="Play scale-locked notes with computer keyboard (Z-. / A-L / Q-P)"
+          >
+            <i />
+            KEY PLAY
+          </button>
           <button
             type="button"
             className="key"
@@ -106,8 +198,10 @@ function MelodyDeck({ children }: PropsWithChildren) {
             Melody {melody.enabled ? 'on' : 'off'}
           </button>
         </div>
-        <div className="phrase-controls">
+
+        <div className="melody-top-row">
           <KnobControl
+            size={64}
             label="Density"
             min={0}
             max={1}
@@ -117,25 +211,67 @@ function MelodyDeck({ children }: PropsWithChildren) {
             formatValue={percent}
             onChange={(density) => setMelody({ density })}
           />
-          <div className="fields">
-            <label>
-              Style
-              <select
-                value={melody.style}
-                onChange={(e) =>
-                  setMelody({ style: e.target.value as Melody['style'] })
-                }
-              >
-                <option value="sparse">Sparse</option>
-                <option value="pentatonic">Pentatonic</option>
-                <option value="arp">Arp</option>
-              </select>
-            </label>
-            <button type="button" className="key" onClick={reroll}>
-              Re-roll #{melody.seed}
-            </button>
+          <div className="melody-right-controls">
+            <div className="melody-gen-row">
+              <div className="fields">
+                <label>
+                  Style
+                  <select
+                    value={melody.style}
+                    onChange={(e) =>
+                      setMelody({ style: e.target.value as Melody['style'] })
+                    }
+                  >
+                    <option value="sparse">Sparse</option>
+                    <option value="pentatonic">Pentatonic</option>
+                    <option value="arp">Arp</option>
+                  </select>
+                </label>
+              </div>
+              <button type="button" className="key" onClick={reroll}>
+                Re-roll #{melody.seed}
+              </button>
+            </div>
+
+            <div className="kb-bar">
+              <div className="kb-scales" role="group" aria-label="Scale mode">
+                {SCALE_PILLS.map((pill) => (
+                  <button
+                    key={pill.id}
+                    type="button"
+                    className="key"
+                    aria-pressed={keyboardScaleMode === pill.id}
+                    onClick={() => setKeyboardScaleMode(pill.id)}
+                  >
+                    {pill.label}
+                  </button>
+                ))}
+              </div>
+              <div className="kb-oct" role="group" aria-label="Keyboard octave">
+                <button
+                  type="button"
+                  className="key"
+                  aria-label="Octave down"
+                  disabled={keyboardBaseOctave <= MIN_KEYBOARD_OCTAVE}
+                  onClick={() => setKeyboardBaseOctave(keyboardBaseOctave - 1)}
+                >
+                  −
+                </button>
+                <span>OCT {keyboardBaseOctave}</span>
+                <button
+                  type="button"
+                  className="key"
+                  aria-label="Octave up"
+                  disabled={keyboardBaseOctave >= MAX_KEYBOARD_OCTAVE}
+                  onClick={() => setKeyboardBaseOctave(keyboardBaseOctave + 1)}
+                >
+                  +
+                </button>
+              </div>
+            </div>
           </div>
         </div>
+
         <div className="rail">
           <h2>
             Phrase{' '}
@@ -145,13 +281,32 @@ function MelodyDeck({ children }: PropsWithChildren) {
           </h2>
           <button
             type="button"
+            className="key rec-btn"
+            aria-pressed={keyboardRecordEnabled}
+            onClick={() => setKeyboardRecordEnabled(!keyboardRecordEnabled)}
+            title="Overdub live keyboard notes onto the active loop step"
+          >
+            <i />
+            REC
+          </button>
+          <button
+            type="button"
+            className="key"
+            onClick={clearMelodyPhrases}
+            title="Clear all melody steps to Rest"
+          >
+            CLEAR
+          </button>
+          <button
+            type="button"
             className="key"
             aria-pressed={locked}
             onClick={toggleLock}
           >
-            {locked ? 'Locked' : 'Lock pad'}
+            {locked ? 'Locked' : 'Lock'}
           </button>
         </div>
+
         <div className="phrase-pads">
           {slots.map((slot) => (
             <button
@@ -167,11 +322,16 @@ function MelodyDeck({ children }: PropsWithChildren) {
           ))}
         </div>
       </section>
+
       <section className="pads">
         <div className="rail">
           {children}
           <small>
-            {chord.symbol} / {chord.muted ? 'Muted' : '1/8 steps'}
+            {lastLiveNote
+              ? `${lastLiveNote.keycap} → ${lastLiveNote.note} · DEG ${lastLiveNote.degree}`
+              : keyboardPlayEnabled
+                ? `KEY PLAY · ${key} ${keyboardScaleMode.toUpperCase()}`
+                : `${chord.symbol} / ${chord.muted ? 'Muted' : '1/8 steps'}`}
           </small>
         </div>
         <div className="sequence notes" data-long={phrase.length > 8}>
@@ -192,6 +352,9 @@ function MelodyDeck({ children }: PropsWithChildren) {
                 }}
               >
                 <option value="">Rest</option>
+                {note !== null && !melodyRange.includes(note) && (
+                  <option value={note}>{Note.fromMidi(note)}</option>
+                )}
                 {melodyRange.map((midi) => (
                   <option key={midi} value={midi}>
                     {Note.fromMidi(midi)}
@@ -199,6 +362,36 @@ function MelodyDeck({ children }: PropsWithChildren) {
                 ))}
               </select>
             </label>
+          ))}
+        </div>
+
+        <div className="mini-keys" aria-label="Scale mini-keyboard">
+          <div
+            className="mini-keys-legend"
+            title="3-row scale mapping: Z-. / A-L / Q-P"
+          >
+            <span>{key}</span>
+            <small>
+              Z-. {keyboardBaseOctave} · A-L {keyboardBaseOctave + 1} · Q-P{' '}
+              {keyboardBaseOctave + 2}
+            </small>
+          </div>
+          {scaleLayout.middleRow.map((mapping) => (
+            <button
+              key={mapping.code}
+              type="button"
+              className="mini-key"
+              data-root={mapping.isRoot}
+              data-guide={mapping.isGuide}
+              data-active={activeLiveKeyCodes.includes(mapping.code)}
+              aria-label={`${mapping.keycap} ${mapping.note}`}
+              onPointerDown={(e) => handleMiniKeyDown(e, mapping)}
+              onPointerUp={handleMiniKeyRelease}
+              onPointerCancel={handleMiniKeyRelease}
+            >
+              <kbd>{mapping.keycap}</kbd>
+              <strong>{mapping.note}</strong>
+            </button>
           ))}
         </div>
       </section>

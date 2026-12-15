@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { Deck, MidiLabel } from './components/Deck';
 import { FxRack } from './components/FxRack';
+import { KeyboardPlayController } from './components/KeyboardPlayController';
 import { Oscilloscope } from './components/Oscilloscope';
 import { TransportBar } from './components/TransportBar';
 import { audioEngine } from './engine/audioEngine';
@@ -40,6 +41,7 @@ export function App() {
       <i className="screw" />
       <i className="screw" />
       <i className="screw" />
+      <KeyboardPlayController />
       <TransportBar />
       <Oscilloscope />
       <Deck />

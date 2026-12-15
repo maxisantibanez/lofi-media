@@ -1,7 +1,12 @@
 import { create } from 'zustand';
 import { DEFAULT_FX, DEFAULT_HUMANIZE, PRESETS } from '../data/presets';
 import { defaultDrums } from '../engine/drumEngine';
-import { defaultMelody, reroll } from '../engine/melodyEngine';
+import {
+  clampKeyboardOctave,
+  type KeyboardScaleMode,
+} from '../engine/keyboardScale';
+import { defaultMelody, melodyPhrase, reroll } from '../engine/melodyEngine';
+import { resolveProgression } from '../engine/voiceLeading';
 import {
   channels,
   tracks,
@@ -23,11 +28,31 @@ export const MAX_SLOTS = 8;
 export const MIN_BPM = 50;
 export const MAX_BPM = 160;
 
+export interface LiveNoteInfo {
+  readonly note: string;
+  readonly keycap: string;
+  readonly degree: number;
+}
+
 export interface LabState extends SerializedLabState {
   setMelody: (patch: Partial<Melody>) => void;
   reroll: () => void;
   setDrums: (patch: Partial<Drums>) => void;
   setMix: (track: Track, patch: Partial<Mixer[Track]>) => void;
+  keyboardPlayEnabled: boolean;
+  keyboardScaleMode: KeyboardScaleMode;
+  keyboardBaseOctave: number;
+  keyboardRecordEnabled: boolean;
+  activeLiveKeyCodes: readonly string[];
+  lastLiveNote: LiveNoteInfo | null;
+  setKeyboardPlayEnabled: (enabled: boolean) => void;
+  setKeyboardScaleMode: (mode: KeyboardScaleMode) => void;
+  setKeyboardBaseOctave: (octave: number) => void;
+  setKeyboardRecordEnabled: (enabled: boolean) => void;
+  setLiveKeyActive: (code: string, active: boolean, info?: LiveNoteInfo) => void;
+  clearLiveKeys: () => void;
+  clearMelodyPhrases: () => void;
+  recordLiveMelodyStep: (midi: number) => void;
   playhead: { drum: number; melody: number };
   sampleNames: Partial<Record<(typeof channels)[number], string>>;
   readonly selectedSlotId: string;
@@ -156,7 +181,7 @@ function readGroove(data: Record<string, unknown>, slots: ChordSlot[]) {
       !Array.isArray(notes) ||
       notes.length > 32 ||
       !notes.every(
-        (n) => n === null || (Number.isInteger(n) && n >= 67 && n <= 86),
+        (n) => n === null || (Number.isInteger(n) && n >= 48 && n <= 96),
       )
     )
       return null;
@@ -313,11 +338,84 @@ export const useLabStore = create<LabState>((set) => ({
   ...initialState,
   sampleNames: {},
   playhead: { drum: -1, melody: -1 },
+  keyboardPlayEnabled: false,
+  keyboardScaleMode: 'pentatonic',
+  keyboardBaseOctave: 4,
+  keyboardRecordEnabled: false,
+  activeLiveKeyCodes: [],
+  lastLiveNote: null,
   setMelody: (patch) => set((s) => ({ melody: { ...s.melody, ...patch } })),
   reroll: () => set((s) => ({ melody: reroll(s.melody) })),
   setDrums: (patch) => set((s) => ({ drums: { ...s.drums, ...patch } })),
   setMix: (track, patch) =>
     set((s) => ({ mix: { ...s.mix, [track]: { ...s.mix[track], ...patch } } })),
+  setKeyboardPlayEnabled: (keyboardPlayEnabled) => set({ keyboardPlayEnabled }),
+  setKeyboardScaleMode: (keyboardScaleMode) => set({ keyboardScaleMode }),
+  setKeyboardBaseOctave: (octave) =>
+    set({ keyboardBaseOctave: clampKeyboardOctave(octave) }),
+  setKeyboardRecordEnabled: (keyboardRecordEnabled) =>
+    set({ keyboardRecordEnabled }),
+  setLiveKeyActive: (code, active, info) =>
+    set((s) => {
+      const exists = s.activeLiveKeyCodes.includes(code);
+      const activeLiveKeyCodes = active
+        ? exists
+          ? s.activeLiveKeyCodes
+          : [...s.activeLiveKeyCodes, code]
+        : s.activeLiveKeyCodes.filter((c) => c !== code);
+      return {
+        activeLiveKeyCodes,
+        lastLiveNote: info ?? s.lastLiveNote,
+      };
+    }),
+  clearLiveKeys: () => set({ activeLiveKeyCodes: [] }),
+  clearMelodyPhrases: () =>
+    set((s) => {
+      const phrases: Melody['phrases'] = {};
+      for (const slot of s.slots) {
+        phrases[slot.id] = Array<number | null>(
+          Math.max(1, Math.round(slot.beats * 2)),
+        ).fill(null);
+      }
+      return {
+        melody: {
+          ...s.melody,
+          phrases,
+          lockedSlots: s.slots.map((slot) => slot.id),
+        },
+      };
+    }),
+  recordLiveMelodyStep: (midi) =>
+    set((s) => {
+      if (!s.keyboardRecordEnabled || !s.isPlaying) return s;
+      const resolved = resolveProgression(s.slots, s.voiceLeading);
+      const slotIndex = s.activeSlotIndex >= 0 ? s.activeSlotIndex : 0;
+      const chord = resolved[slotIndex];
+      if (!chord) return s;
+
+      const currentPhrase = melodyPhrase(chord, s.key, s.melody);
+      const rawStep = s.playhead.melody;
+      const step =
+        rawStep >= 0 && rawStep < currentPhrase.length ? rawStep : 0;
+      const nextPhrase = currentPhrase.slice();
+      nextPhrase[step] = midi;
+
+      const lockedSlots = s.melody.lockedSlots.includes(chord.slotId)
+        ? s.melody.lockedSlots
+        : [...s.melody.lockedSlots, chord.slotId];
+
+      return {
+        melody: {
+          ...s.melody,
+          enabled: true,
+          phrases: {
+            ...s.melody.phrases,
+            [chord.slotId]: nextPhrase,
+          },
+          lockedSlots,
+        },
+      };
+    }),
   selectedSlotId: initialState.slots[0].id,
   activeSlotIndex: -1,
   isPlaying: false,
