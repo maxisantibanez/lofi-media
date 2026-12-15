@@ -1,5 +1,11 @@
 import { create } from 'zustand';
 import { DEFAULT_FX, DEFAULT_HUMANIZE, PRESETS } from '../data/presets';
+import {
+  cloneSynthPatch,
+  createDefaultSynthState,
+  getSynthPreset,
+  normalizeSynthPatch,
+} from '../data/synthPresets';
 import { defaultDrums } from '../engine/drumEngine';
 import {
   FX_PLUGIN_LIST,
@@ -35,11 +41,19 @@ import {
   type HumanizeParams,
   type MasterMix,
   type Melody,
+  type MelodyInstrumentId,
   type Mixer,
   type Preset,
   type SerializedLabState,
   type Track,
 } from '../types/music';
+import {
+  MAX_MOD_ROUTES,
+  type MacroTarget,
+  type ModRoute,
+  type SynthPatch,
+  type SynthState,
+} from '../types/synth';
 
 export const MIN_SLOTS = 1;
 export const MAX_SLOTS = 16;
@@ -68,6 +82,7 @@ export interface LabState extends SerializedLabState {
   setSelectedFxBus: (bus: FxBusId) => void;
   setSelectedSynthTrack: (track: SynthTrackId) => void;
   openBusFxRack: (bus: FxBusId) => void;
+  openSynthEditor: (track: SynthTrackId) => void;
   addFx: (bus: FxBusId, type: FxPluginType) => void;
   removeFx: (bus: FxBusId, id: string) => void;
   toggleFx: (bus: FxBusId, id: string) => void;
@@ -79,6 +94,26 @@ export interface LabState extends SerializedLabState {
     value: number,
   ) => void;
   resetFxRack: (bus?: FxBusId) => void;
+  loadSynthPreset: (track: SynthTrackId, presetId: string) => void;
+  resetSynthPatch: (track: SynthTrackId) => void;
+  updateSynthPatch: (
+    track: SynthTrackId,
+    updater:
+      | Partial<Omit<SynthPatch, 'track'>>
+      | ((prev: SynthPatch) => Partial<Omit<SynthPatch, 'track'>>),
+  ) => void;
+  addModRoute: (track: SynthTrackId) => void;
+  updateModRoute: (
+    track: SynthTrackId,
+    routeId: string,
+    patch: Partial<Omit<ModRoute, 'id'>>,
+  ) => void;
+  removeModRoute: (track: SynthTrackId, routeId: string) => void;
+  setSynthMacro: (
+    track: SynthTrackId,
+    index: number,
+    patch: { value?: number; name?: string },
+  ) => void;
   keyboardPlayEnabled: boolean;
   keyboardScaleMode: KeyboardScaleMode;
   keyboardBaseOctave: number;
@@ -127,6 +162,165 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
+function getMacroTargetFromPatch(patch: SynthPatch, target: MacroTarget): number {
+  switch (target) {
+    case 'cutoffHz':
+      return patch.filter.cutoffHz;
+    case 'resonance':
+      return patch.filter.resonance;
+    case 'filterDrive':
+      return patch.filter.drive;
+    case 'oscAWtPos':
+      return patch.oscA.wtPos;
+    case 'oscBWtPos':
+      return patch.oscB.wtPos;
+    case 'oscBLevel':
+      return patch.oscB.level;
+    case 'oscAWarp':
+      return patch.oscA.warpAmount;
+    case 'oscBWarp':
+      return patch.oscB.warpAmount;
+    case 'subLevel':
+      return patch.sub.level;
+    case 'noiseLevel':
+      return patch.noise.level;
+    case 'analogDrift':
+      return patch.analogDrift;
+    case 'stereoWidth':
+      return patch.voicing.stereoWidth;
+    case 'env1Attack':
+      return patch.env1.attackSec;
+    case 'env1Release':
+      return patch.env1.releaseSec;
+    case 'env2Decay':
+      return patch.env2.decaySec;
+    case 'lfo1Rate':
+      return patch.lfo1.rateHz;
+  }
+}
+
+function applyMacroTargetToPatch(
+  patch: SynthPatch,
+  target: MacroTarget,
+  rawVal: number,
+): SynthPatch {
+  switch (target) {
+    case 'cutoffHz':
+      return {
+        ...patch,
+        filter: { ...patch.filter, cutoffHz: Math.round(clamp(rawVal, 40, 18000)) },
+      };
+    case 'resonance':
+      return {
+        ...patch,
+        filter: {
+          ...patch.filter,
+          resonance: Number(clamp(rawVal, 0.3, 18).toFixed(2)),
+        },
+      };
+    case 'filterDrive':
+      return {
+        ...patch,
+        filter: { ...patch.filter, drive: clamp(rawVal, 0, 1) },
+      };
+    case 'oscAWtPos':
+      return {
+        ...patch,
+        oscA: { ...patch.oscA, wtPos: clamp(rawVal, 0, 1) },
+      };
+    case 'oscBWtPos':
+      return {
+        ...patch,
+        oscB: { ...patch.oscB, wtPos: clamp(rawVal, 0, 1) },
+      };
+    case 'oscBLevel':
+      return {
+        ...patch,
+        oscB: { ...patch.oscB, level: clamp(rawVal, 0, 1) },
+      };
+    case 'oscAWarp':
+      return {
+        ...patch,
+        oscA: { ...patch.oscA, warpAmount: clamp(rawVal, 0, 1) },
+      };
+    case 'oscBWarp':
+      return {
+        ...patch,
+        oscB: { ...patch.oscB, warpAmount: clamp(rawVal, 0, 1) },
+      };
+    case 'subLevel':
+      return {
+        ...patch,
+        sub: { ...patch.sub, level: clamp(rawVal, 0, 1) },
+      };
+    case 'noiseLevel':
+      return {
+        ...patch,
+        noise: { ...patch.noise, level: clamp(rawVal, 0, 1) },
+      };
+    case 'analogDrift':
+      return { ...patch, analogDrift: clamp(rawVal, 0, 1) };
+    case 'stereoWidth':
+      return {
+        ...patch,
+        voicing: { ...patch.voicing, stereoWidth: clamp(rawVal, 0, 1) },
+      };
+    case 'env1Attack':
+      return {
+        ...patch,
+        env1: { ...patch.env1, attackSec: clamp(rawVal, 0.002, 4) },
+      };
+    case 'env1Release':
+      return {
+        ...patch,
+        env1: { ...patch.env1, releaseSec: clamp(rawVal, 0.015, 6) },
+      };
+    case 'env2Decay':
+      return {
+        ...patch,
+        env2: { ...patch.env2, decaySec: clamp(rawVal, 0.01, 6) },
+      };
+    case 'lfo1Rate':
+      return {
+        ...patch,
+        lfo1: { ...patch.lfo1, rateHz: clamp(rawVal, 0.05, 24) },
+      };
+  }
+}
+
+function syncMacrosAfterDirectEdit(
+  prevPatch: SynthPatch,
+  nextPatch: SynthPatch,
+): SynthPatch {
+  const updatedMacros = nextPatch.macros.map((macro) => {
+    if (macro.bindings.length !== 1) return macro;
+    const binding = macro.bindings[0];
+    const prevVal = getMacroTargetFromPatch(prevPatch, binding.target);
+    const nextVal = getMacroTargetFromPatch(nextPatch, binding.target);
+    if (Math.abs(nextVal - prevVal) <= 1e-6) return macro;
+
+    const min = Math.min(binding.min, nextVal);
+    const max = Math.max(binding.max, nextVal);
+    const span = max - min;
+    const nextMacroVal =
+      Math.abs(span) > 1e-6 ? clamp((nextVal - min) / span, 0, 1) : macro.value;
+    return {
+      ...macro,
+      value: Number(nextMacroVal.toFixed(4)),
+      bindings: [{ ...binding, min, max }],
+    };
+  });
+  return {
+    ...nextPatch,
+    macros: [
+      updatedMacros[0],
+      updatedMacros[1],
+      updatedMacros[2],
+      updatedMacros[3],
+    ],
+  };
+}
+
 export const defaultMasterMix: MasterMix = {
   volume: 1,
   muted: false,
@@ -152,6 +346,14 @@ function cloneFxRack(rack: FxRackState): FxRackState {
   return out;
 }
 
+function cloneSynths(synths: SynthState): SynthState {
+  return {
+    chords: cloneSynthPatch(synths.chords),
+    melody: cloneSynthPatch(synths.melody),
+    bass: cloneSynthPatch(synths.bass),
+  };
+}
+
 function cloneMix(mix: Mixer): Mixer {
   return {
     chords: { ...mix.chords },
@@ -169,6 +371,7 @@ function presetToInitialState(preset: Preset): SerializedLabState {
     mix: cloneMix(defaultMix),
     masterMix: { ...defaultMasterMix },
     fxRack: createDefaultFxRack(fx),
+    synths: createDefaultSynthState(defaultMelody.instrument),
     bpm: preset.bpm,
     key: preset.key,
     activePresetId: preset.id,
@@ -210,6 +413,7 @@ export function extractSerializableState(
     mix: cloneMix(state.mix),
     masterMix: { ...state.masterMix },
     fxRack: cloneFxRack(state.fxRack),
+    synths: cloneSynths(state.synths),
     bpm: state.bpm,
     key: state.key,
     activePresetId: state.activePresetId,
@@ -301,6 +505,29 @@ function readFxRack(raw: unknown, fx: FxParams): FxRackState | null {
     out[bus] = list;
   }
   return out;
+}
+
+function readSynthState(
+  raw: unknown,
+  melodyInstrument: MelodyInstrumentId,
+): SynthState | null {
+  const defaults = createDefaultSynthState(melodyInstrument);
+  if (raw === undefined) return defaults;
+  if (!isRecord(raw)) return null;
+  return {
+    chords:
+      raw.chords === undefined
+        ? defaults.chords
+        : normalizeSynthPatch(raw.chords, defaults.chords, 'chords'),
+    melody:
+      raw.melody === undefined
+        ? defaults.melody
+        : normalizeSynthPatch(raw.melody, defaults.melody, 'melody'),
+    bass:
+      raw.bass === undefined
+        ? defaults.bass
+        : normalizeSynthPatch(raw.bass, defaults.bass, 'bass'),
+  };
 }
 
 function readGroove(data: Record<string, unknown>, slots: ChordSlot[], fx: FxParams) {
@@ -402,7 +629,10 @@ function readGroove(data: Record<string, unknown>, slots: ChordSlot[], fx: FxPar
   const fxRack = readFxRack(data.fxRack, fx);
   if (!fxRack) return null;
 
-  return { melody, drums, mix, masterMix, fxRack };
+  const synths = readSynthState(data.synths, instrument);
+  if (!synths) return null;
+
+  return { melody, drums, mix, masterMix, fxRack, synths };
 }
 
 export function deserializeLabState(
@@ -536,7 +766,22 @@ export const useLabStore = create<LabState>((set) => ({
   lastLiveNote: null,
   activePadBank: 0,
   followBank: true,
-  setMelody: (patch) => set((s) => ({ melody: { ...s.melody, ...patch } })),
+  setMelody: (patch) =>
+    set((s) => {
+      const nextMelody = { ...s.melody, ...patch };
+      const nextSynths =
+        patch.instrument !== undefined &&
+        patch.instrument !== s.melody.instrument
+          ? {
+              ...s.synths,
+              melody: getSynthPreset('melody', patch.instrument),
+            }
+          : s.synths;
+      return {
+        melody: nextMelody,
+        synths: nextSynths,
+      };
+    }),
   reroll: () => set((s) => ({ melody: reroll(s.melody) })),
   setDrums: (patch) => set((s) => ({ drums: { ...s.drums, ...patch } })),
   setMix: (track, patch) =>
@@ -575,6 +820,8 @@ export const useLabStore = create<LabState>((set) => ({
   setSelectedSynthTrack: (selectedSynthTrack) => set({ selectedSynthTrack }),
   openBusFxRack: (selectedFxBus) =>
     set({ selectedFxBus, activeView: 'fx' }),
+  openSynthEditor: (selectedSynthTrack) =>
+    set({ selectedSynthTrack, activeView: 'synth' }),
   addFx: (bus, type) =>
     set((s) => {
       const current = s.fxRack[bus] ?? [];
@@ -685,6 +932,163 @@ export const useLabStore = create<LabState>((set) => ({
         fxRack: {
           ...s.fxRack,
           [bus]: bus === 'master' ? defaults.master : [],
+        },
+      };
+    }),
+  loadSynthPreset: (track, presetId) =>
+    set((s) => {
+      const nextPatch = getSynthPreset(track, presetId);
+      const nextMelody =
+        track === 'melody' && isMelodyInstrumentId(nextPatch.id)
+          ? { ...s.melody, instrument: nextPatch.id }
+          : s.melody;
+      return {
+        melody: nextMelody,
+        synths: {
+          ...s.synths,
+          [track]: nextPatch,
+        },
+      };
+    }),
+  resetSynthPatch: (track) =>
+    set((s) => {
+      const currentId = s.synths[track].id;
+      return {
+        synths: {
+          ...s.synths,
+          [track]: getSynthPreset(track, currentId),
+        },
+      };
+    }),
+  updateSynthPatch: (track, updater) =>
+    set((s) => {
+      const prevPatch = s.synths[track];
+      const partial =
+        typeof updater === 'function' ? updater(prevPatch) : updater;
+      const merged: SynthPatch = {
+        ...prevPatch,
+        ...partial,
+        track,
+      };
+      const normalized = normalizeSynthPatch(merged, prevPatch, track);
+      const synced = syncMacrosAfterDirectEdit(prevPatch, normalized);
+      return {
+        synths: {
+          ...s.synths,
+          [track]: synced,
+        },
+      };
+    }),
+  addModRoute: (track) =>
+    set((s) => {
+      const prevPatch = s.synths[track];
+      if (prevPatch.modMatrix.length >= MAX_MOD_ROUTES) return s;
+      const usedIds = new Set(prevPatch.modMatrix.map((r) => r.id));
+      let counter = prevPatch.modMatrix.length + 1;
+      while (usedIds.has(`mod-${counter}`)) counter++;
+      const nextRoute: ModRoute = {
+        id: `mod-${counter}`,
+        source: 'env2',
+        destination: 'cutoff',
+        amount: 0.25,
+      };
+      return {
+        synths: {
+          ...s.synths,
+          [track]: {
+            ...prevPatch,
+            modMatrix: [...prevPatch.modMatrix, nextRoute],
+          },
+        },
+      };
+    }),
+  updateModRoute: (track, routeId, patch) =>
+    set((s) => {
+      const prevPatch = s.synths[track];
+      const nextMatrix = prevPatch.modMatrix.map((r) =>
+        r.id === routeId
+          ? {
+              ...r,
+              ...patch,
+              amount:
+                patch.amount !== undefined
+                  ? Number(clamp(patch.amount, -1, 1).toFixed(3))
+                  : r.amount,
+            }
+          : r,
+      );
+      return {
+        synths: {
+          ...s.synths,
+          [track]: {
+            ...prevPatch,
+            modMatrix: nextMatrix,
+          },
+        },
+      };
+    }),
+  removeModRoute: (track, routeId) =>
+    set((s) => {
+      const prevPatch = s.synths[track];
+      const filtered = prevPatch.modMatrix.filter((r) => r.id !== routeId);
+      if (filtered.length === prevPatch.modMatrix.length) return s;
+      return {
+        synths: {
+          ...s.synths,
+          [track]: {
+            ...prevPatch,
+            modMatrix: filtered,
+          },
+        },
+      };
+    }),
+  setSynthMacro: (track, index, patch) =>
+    set((s) => {
+      if (index < 0 || index > 3) return s;
+      let nextPatch = s.synths[track];
+      const prevMacro = nextPatch.macros[index];
+      const nextValue =
+        patch.value !== undefined ? clamp(patch.value, 0, 1) : prevMacro.value;
+      const nextName =
+        patch.name !== undefined
+          ? patch.name.slice(0, 12).toUpperCase() || prevMacro.name
+          : prevMacro.name;
+
+      const updatedMacro = {
+        ...prevMacro,
+        name: nextName,
+        value: Number(nextValue.toFixed(4)),
+      };
+      const nextMacros = [
+        nextPatch.macros[0],
+        nextPatch.macros[1],
+        nextPatch.macros[2],
+        nextPatch.macros[3],
+      ] as [
+        SynthPatch['macros'][0],
+        SynthPatch['macros'][1],
+        SynthPatch['macros'][2],
+        SynthPatch['macros'][3],
+      ];
+      nextMacros[index] = updatedMacro;
+      nextPatch = { ...nextPatch, macros: nextMacros };
+
+      if (patch.value !== undefined) {
+        for (const binding of updatedMacro.bindings) {
+          const mapped =
+            binding.min + (binding.max - binding.min) * nextValue;
+          nextPatch = applyMacroTargetToPatch(
+            nextPatch,
+            binding.target,
+            mapped,
+          );
+        }
+      }
+
+      return {
+        synths: {
+          ...s.synths,
+          [track]: nextPatch,
         },
       };
     }),

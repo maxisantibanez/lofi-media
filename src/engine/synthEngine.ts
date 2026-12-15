@@ -1,0 +1,897 @@
+import * as Tone from 'tone';
+import type { SynthTrackId } from '../types/fx';
+import {
+  TRACK_MAX_VOICES,
+  type LfoShape,
+  type SynthFilterType,
+  type SynthPatch,
+} from '../types/synth';
+import { clamp, makeTanhCurve, safeDisconnect, setGainAt } from './fx/dspUtils';
+import {
+  computeModOffsets,
+  getCachedNoiseBuffer,
+  lfoRateToHz,
+  midiToFreq,
+  noteToMidi,
+  resolveMacros,
+  type EffectiveSynthParams,
+} from './synthMath';
+import { getCachedPeriodicWave } from './wavetables';
+
+interface RawContextLike {
+  readonly sampleRate?: number;
+  createGain?: () => GainNode;
+  createOscillator?: () => OscillatorNode;
+  createBiquadFilter?: () => BiquadFilterNode;
+  createStereoPanner?: () => StereoPannerNode;
+  createWaveShaper?: () => WaveShaperNode;
+  createBufferSource?: () => AudioBufferSourceNode;
+  createBuffer?: (ch: number, len: number, sr: number) => AudioBuffer;
+  createPeriodicWave?: (
+    real: Float32Array,
+    imag: Float32Array,
+    constraints?: PeriodicWaveConstraints,
+  ) => PeriodicWave;
+}
+
+interface ActiveVoice {
+  readonly noteKey: string;
+  midi: number;
+  readonly startedAt: number;
+  releasing: boolean;
+  scheduledReleaseAt: number | null;
+  disposed: boolean;
+  releaseTimer: ReturnType<typeof setTimeout> | null;
+  readonly ampGain: GainNode;
+  readonly sustainAmp: number;
+  readonly releaseSec: number;
+  readonly pitchTargets: Array<OscillatorNode & { dataset?: Record<string, string> }>;
+  readonly biquadTargets: BiquadFilterNode[];
+  readonly baseCutoffHz: number;
+  readonly baseBiquadFreq: (midi: number) => {
+    cutoff: number;
+    peak: number;
+    sustain: number;
+  };
+  readonly retriggerEnvs: (time: number) => void;
+  readonly dispose: () => void;
+}
+
+const OUTPUT_TRIMS: Record<SynthTrackId, number> = {
+  chords: 0.36,
+  melody: 0.34,
+  bass: 0.52,
+};
+
+function mapFilterType(type: SynthFilterType): BiquadFilterType {
+  switch (type) {
+    case 'highpass':
+      return 'highpass';
+    case 'bandpass':
+      return 'bandpass';
+    case 'lowpass12':
+    case 'lowpass24':
+    default:
+      return 'lowpass';
+  }
+}
+
+function mapLfoOscType(shape: LfoShape): OscillatorType {
+  switch (shape) {
+    case 'triangle':
+      return 'triangle';
+    case 'ramp':
+      return 'sawtooth';
+    case 'random':
+      return 'square';
+    case 'sine':
+    default:
+      return 'sine';
+  }
+}
+
+export class ModularPolySynth {
+  private readonly track: SynthTrackId;
+  private patch: SynthPatch;
+  private bpm: number;
+
+  private readonly ctx: RawContextLike;
+  private readonly voiceSum: GainNode | null;
+  private readonly preGain: Tone.Gain;
+  private readonly chorus: Tone.Chorus;
+  private readonly outGain: Tone.Gain;
+
+  private activeVoices: ActiveVoice[] = [];
+  private trackedVoices = new Set<ActiveVoice>();
+  private monoStack: Array<{ key: string; midi: number; velocity: number }> = [];
+  private lastMonoMidi: number | null = null;
+  private silenced = false;
+  private disposed = false;
+
+  constructor(
+    track: SynthTrackId,
+    initialPatch: SynthPatch,
+    destination: Tone.Gain,
+    initialBpm = 82,
+  ) {
+    this.track = track;
+    this.patch = initialPatch;
+    this.bpm = initialBpm;
+
+    const toneCtx = Tone.getContext() as unknown as RawContextLike & {
+      rawContext?: RawContextLike;
+    };
+    this.ctx =
+      typeof toneCtx?.createGain === 'function'
+        ? toneCtx
+        : (toneCtx?.rawContext ?? {});
+
+    this.voiceSum =
+      typeof this.ctx.createGain === 'function' ? this.ctx.createGain() : null;
+    if (this.voiceSum) {
+      this.voiceSum.gain.value = 1;
+    }
+
+    const eff = resolveMacros(initialPatch);
+    this.preGain = new Tone.Gain(1);
+    this.chorus = new Tone.Chorus({
+      frequency: 1.15,
+      delayTime: 3.4,
+      depth: 0.42,
+      spread: 180,
+      wet: clamp(eff.stereoWidth * 0.55, 0, 0.55),
+    }).start();
+    this.outGain = new Tone.Gain(OUTPUT_TRIMS[track]);
+
+    if (this.voiceSum) {
+      Tone.connect(
+        this.voiceSum as unknown as Tone.ToneAudioNode,
+        this.preGain,
+      );
+    }
+    this.preGain.chain(this.chorus, this.outGain, destination);
+  }
+
+  getPatch(): SynthPatch {
+    return this.patch;
+  }
+
+  setPatch(nextPatch: SynthPatch, bpm = this.bpm): void {
+    if (this.disposed) return;
+    const prevMode = this.patch.voicing.mode;
+    this.patch = nextPatch;
+    this.bpm = bpm;
+
+    const eff = resolveMacros(nextPatch);
+    if (this.chorus.wet && typeof this.chorus.wet.rampTo === 'function') {
+      this.chorus.wet.rampTo(clamp(eff.stereoWidth * 0.55, 0, 0.55), 0.05);
+    }
+
+    const now = Tone.now();
+    const targetFilterType = mapFilterType(nextPatch.filter.type);
+    const targetCutoff = clamp(eff.cutoffHz, 40, 18000);
+    const targetQ = clamp(eff.resonance, 0.3, 18);
+    for (const voice of this.activeVoices) {
+      if (voice.disposed) continue;
+      const kt = clamp((voice.midi - 60) / 36, -1, 1);
+      const trackedCutoff = clamp(
+        targetCutoff * Math.pow(2, kt * nextPatch.filter.keytrack),
+        40,
+        18000,
+      );
+      voice.biquadTargets.forEach((biquad, idx) => {
+        biquad.type = idx === 0 ? targetFilterType : 'lowpass';
+        const qVal = idx === 0 ? targetQ : Math.max(0.7, targetQ * 0.65);
+        const curQ = Number.isFinite(biquad.Q.value) && biquad.Q.value > 0
+          ? clamp(biquad.Q.value, 0.3, 18)
+          : qVal;
+        biquad.Q.cancelScheduledValues(now);
+        biquad.Q.setValueAtTime(curQ, now);
+        biquad.Q.linearRampToValueAtTime(qVal, now + 0.04);
+        const curFreq = Number.isFinite(biquad.frequency.value) && biquad.frequency.value > 0
+          ? clamp(biquad.frequency.value, 40, 18000)
+          : trackedCutoff;
+        biquad.frequency.cancelScheduledValues(now);
+        biquad.frequency.setValueAtTime(curFreq, now);
+        biquad.frequency.linearRampToValueAtTime(trackedCutoff, now + 0.04);
+      });
+    }
+
+    if (prevMode !== nextPatch.voicing.mode) {
+      this.monoStack = [];
+    }
+
+    const cap = clamp(
+      nextPatch.voicing.maxVoices,
+      1,
+      TRACK_MAX_VOICES[this.track],
+    );
+    while (this.activeVoices.length > cap) {
+      this.stealOldestVoice(now);
+    }
+  }
+
+  triggerAttack(
+    note: string | number,
+    time = Tone.now(),
+    velocity = 0.78,
+  ): void {
+    if (this.disposed || this.silenced) return;
+    if (!this.voiceSum || typeof this.ctx.createOscillator !== 'function') {
+      return;
+    }
+
+    const t = Math.max(Tone.now(), time);
+    const midi = noteToMidi(note);
+    const noteKey = String(midi);
+    const vel = clamp(velocity, 0.05, 1);
+
+    if (this.patch.voicing.mode === 'mono') {
+      this.monoStack = this.monoStack.filter((item) => item.key !== noteKey);
+      this.monoStack.push({ key: noteKey, midi, velocity: vel });
+
+      const activeMono = this.activeVoices.find((v) => !v.releasing && !v.disposed);
+      if (activeMono) {
+        this.glideVoice(activeMono, midi, t);
+        if (!this.patch.voicing.legato) {
+          activeMono.retriggerEnvs(t);
+        }
+        this.lastMonoMidi = midi;
+        return;
+      }
+    }
+
+    const cap = clamp(
+      this.patch.voicing.maxVoices,
+      1,
+      TRACK_MAX_VOICES[this.track],
+    );
+    while (this.activeVoices.length >= cap) {
+      this.stealOldestVoice(t);
+    }
+
+    const voice = this.spawnVoice(noteKey, midi, vel, t);
+    if (voice) {
+      this.activeVoices.push(voice);
+      this.trackedVoices.add(voice);
+      this.lastMonoMidi = midi;
+    }
+  }
+
+  triggerRelease(note: string | number, time = Tone.now()): void {
+    if (this.disposed) return;
+    const t = Math.max(Tone.now(), time);
+    const midi = noteToMidi(note);
+    const noteKey = String(midi);
+
+    if (this.patch.voicing.mode === 'mono') {
+      this.monoStack = this.monoStack.filter((item) => item.key !== noteKey);
+      if (this.monoStack.length > 0) {
+        const fallbackNote = this.monoStack[this.monoStack.length - 1];
+        const activeMono = this.activeVoices.find((v) => !v.releasing && !v.disposed);
+        if (activeMono) {
+          this.glideVoice(activeMono, fallbackNote.midi, t);
+          if (!this.patch.voicing.legato) {
+            activeMono.retriggerEnvs(t);
+          }
+          this.lastMonoMidi = fallbackNote.midi;
+          return;
+        }
+      }
+    }
+
+    for (let i = this.activeVoices.length - 1; i >= 0; i--) {
+      const voice = this.activeVoices[i];
+      if (voice.noteKey === noteKey && !voice.releasing) {
+        this.releaseVoice(voice, t);
+        break;
+      }
+    }
+  }
+
+  triggerAttackRelease(
+    note: string | number,
+    durationSec: number,
+    time = Tone.now(),
+    velocity = 0.78,
+    alreadyReleasedTap = false,
+  ): void {
+    if (this.disposed || this.silenced) return;
+    const t = Math.max(Tone.now(), time);
+    const dur = Math.max(0.02, durationSec);
+    this.triggerAttack(note, t, velocity);
+    const created = this.activeVoices[this.activeVoices.length - 1];
+    const midi = noteToMidi(note);
+    if (created && created.midi === midi) {
+      this.releaseVoice(
+        created,
+        t + dur,
+        alreadyReleasedTap ? null : t + dur,
+      );
+    }
+  }
+
+  releaseAll(time = Tone.now()): void {
+    this.monoStack = [];
+    if (this.disposed) return;
+    const t = Math.max(Tone.now(), time);
+    for (const voice of [...this.activeVoices]) {
+      voice.scheduledReleaseAt = null;
+      if (!voice.releasing) {
+        this.releaseVoice(voice, t, null);
+      } else {
+        this.activeVoices = this.activeVoices.filter((v) => v !== voice);
+      }
+    }
+  }
+
+  silence(now = Tone.now()): void {
+    this.silenced = true;
+    this.monoStack = [];
+    this.lastMonoMidi = null;
+
+    setGainAt(this.preGain, 0, now);
+    setGainAt(this.outGain, 0, now);
+
+    const copy = [...this.trackedVoices];
+    this.activeVoices = [];
+    this.trackedVoices.clear();
+    for (const voice of copy) {
+      try {
+        voice.ampGain.gain.cancelScheduledValues(now);
+        voice.ampGain.gain.setValueAtTime(0, now);
+      } catch {
+        // ignore mock cleanup
+      }
+      voice.dispose();
+    }
+  }
+
+  restore(): void {
+    if (this.disposed) return;
+    this.silenced = false;
+    const now = Tone.now();
+    setGainAt(this.preGain, 1, now);
+    setGainAt(this.outGain, OUTPUT_TRIMS[this.track], now);
+  }
+
+  getActiveVoiceCount(): number {
+    const now = Tone.now();
+    return this.activeVoices.filter(
+      (v) =>
+        !v.releasing ||
+        (v.scheduledReleaseAt !== null && v.scheduledReleaseAt > now),
+    ).length;
+  }
+
+  getTrackedVoiceCount(): number {
+    return this.trackedVoices.size;
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.silence(Tone.now());
+    safeDisconnect(this.voiceSum);
+    safeDisconnect(this.preGain);
+    safeDisconnect(this.chorus);
+    safeDisconnect(this.outGain);
+    try {
+      this.preGain.dispose();
+    } catch {
+      // ignore
+    }
+    try {
+      this.chorus.dispose();
+    } catch {
+      // ignore
+    }
+    try {
+      this.outGain.dispose();
+    } catch {
+      // ignore
+    }
+  }
+
+  private glideVoice(voice: ActiveVoice, nextMidi: number, time: number): void {
+    voice.midi = nextMidi;
+    const glide = clamp(this.patch.voicing.glideSec, 0.004, 0.5);
+    for (const osc of voice.pitchTargets) {
+      const oct = Number(osc.dataset?.oct ?? 0);
+      const semi = Number(osc.dataset?.semi ?? 0);
+      const targetFreq = midiToFreq(nextMidi + oct * 12 + semi);
+      osc.frequency.cancelScheduledValues(time);
+      osc.frequency.setValueAtTime(osc.frequency.value || targetFreq, time);
+      osc.frequency.linearRampToValueAtTime(targetFreq, time + glide);
+    }
+    const { cutoff } = voice.baseBiquadFreq(nextMidi);
+    for (const bq of voice.biquadTargets) {
+      bq.frequency.cancelScheduledValues(time);
+      bq.frequency.linearRampToValueAtTime(cutoff, time + glide);
+    }
+  }
+
+  private stealOldestVoice(time: number): void {
+    if (this.activeVoices.length === 0) return;
+    let idx = this.activeVoices.findIndex(
+      (v) => v.releasing && v.scheduledReleaseAt === null,
+    );
+    if (idx === -1) idx = this.activeVoices.findIndex((v) => v.releasing);
+    if (idx === -1) idx = 0;
+
+    const [victim] = this.activeVoices.splice(idx, 1);
+    victim.releasing = true;
+    if (victim.releaseTimer) {
+      clearTimeout(victim.releaseTimer);
+      victim.releaseTimer = null;
+    }
+    try {
+      const cur = Math.max(0.0001, victim.ampGain.gain.value || 0.25);
+      victim.ampGain.gain.cancelScheduledValues(time);
+      victim.ampGain.gain.setValueAtTime(cur, time);
+      victim.ampGain.gain.linearRampToValueAtTime(0, time + 0.008);
+    } catch {
+      // ignore mock issues
+    }
+    const waitMs = Math.max(12, (time - Tone.now() + 0.025) * 1000);
+    victim.releaseTimer = setTimeout(() => {
+      this.trackedVoices.delete(victim);
+      victim.dispose();
+    }, waitMs);
+  }
+
+  private releaseVoice(
+    voice: ActiveVoice,
+    time: number,
+    scheduledUntil: number | null = null,
+  ): void {
+    if (voice.disposed || voice.releasing) return;
+    voice.releasing = true;
+    voice.scheduledReleaseAt = scheduledUntil;
+    if (scheduledUntil === null) {
+      this.activeVoices = this.activeVoices.filter((v) => v !== voice);
+    }
+
+    const rel = clamp(voice.releaseSec, 0.015, 6);
+    try {
+      voice.ampGain.gain.cancelScheduledValues(time);
+      voice.ampGain.gain.setValueAtTime(
+        Math.max(0.0001, voice.ampGain.gain.value || voice.sustainAmp),
+        time,
+      );
+      voice.ampGain.gain.exponentialRampToValueAtTime(0.0001, time + rel);
+      voice.ampGain.gain.setValueAtTime(0, time + rel + 0.005);
+    } catch {
+      // ignore mock issues
+    }
+
+    if (voice.releaseTimer) {
+      clearTimeout(voice.releaseTimer);
+    }
+    const waitMs = Math.max(25, (time - Tone.now() + rel + 0.06) * 1000);
+    voice.releaseTimer = setTimeout(() => {
+      this.activeVoices = this.activeVoices.filter((v) => v !== voice);
+      this.trackedVoices.delete(voice);
+      voice.dispose();
+    }, waitMs);
+  }
+
+  private spawnVoice(
+    noteKey: string,
+    midi: number,
+    velocity: number,
+    startTime: number,
+  ): ActiveVoice | null {
+    const ctx = this.ctx;
+    if (!this.voiceSum || typeof ctx.createGain !== 'function') return null;
+
+    const patch = this.patch;
+    const eff: EffectiveSynthParams = resolveMacros(patch);
+
+    const drift = eff.analogDrift;
+    const driftPitchCents =
+      drift > 0 ? (Math.random() * 2 - 1) * (3 + drift * 9) : 0;
+    const driftCutoffOct =
+      drift > 0 ? (Math.random() * 2 - 1) * (drift * 0.25) : 0;
+    const voiceRand = Math.random() * 2 - 1;
+    const keytrackNorm = clamp((midi - 60) / 36, -1, 1);
+
+    const staticMods = computeModOffsets(patch.modMatrix, {
+      velocity,
+      keytrack: keytrackNorm,
+      random: voiceRand,
+    });
+
+    const nodesToDisconnect: Array<{ disconnect: () => void }> = [];
+    const sourcesToStop: Array<{ stop: (when?: number) => void }> = [];
+    const trackNode = <T extends { disconnect: () => void }>(n: T): T => {
+      nodesToDisconnect.push(n);
+      return n;
+    };
+
+    const filterBus = trackNode(ctx.createGain());
+    const bypassBus = trackNode(ctx.createGain());
+    const ampGain = trackNode(ctx.createGain());
+    const tremGain = trackNode(ctx.createGain());
+    ampGain.gain.setValueAtTime(0.0001, startTime);
+    tremGain.gain.setValueAtTime(1, startTime);
+
+    const panNode =
+      typeof ctx.createStereoPanner === 'function'
+        ? trackNode(ctx.createStereoPanner())
+        : null;
+    if (panNode) {
+      panNode.pan.setValueAtTime(clamp(staticMods.pan, -1, 1), startTime);
+    }
+
+    // Filter chain
+    const driveAmount = eff.filterDrive;
+    const driveShaper =
+      driveAmount > 0.02 && typeof ctx.createWaveShaper === 'function'
+        ? trackNode(ctx.createWaveShaper())
+        : null;
+    if (driveShaper) {
+      driveShaper.curve = makeTanhCurve(
+        driveAmount * 0.85,
+        0.12,
+      ) as Float32Array<ArrayBuffer>;
+    }
+
+    const makeBiquad =
+      typeof ctx.createBiquadFilter === 'function'
+        ? ctx.createBiquadFilter.bind(ctx)
+        : null;
+    const biquad1 = makeBiquad ? trackNode(makeBiquad()) : null;
+    const biquad2 =
+      makeBiquad && patch.filter.type === 'lowpass24'
+        ? trackNode(makeBiquad())
+        : null;
+
+    const filterType = mapFilterType(patch.filter.type);
+    const qVal = clamp(eff.resonance, 0.3, 18);
+
+    const env2CutoffRoutes = patch.modMatrix.filter(
+      (r) => r.source === 'env2' && r.destination === 'cutoff',
+    );
+    const env2CutoffSum = env2CutoffRoutes.reduce(
+      (acc, r) => acc + clamp(r.amount, -1, 1),
+      0,
+    );
+
+    const baseBiquadFreq = (noteMidi: number) => {
+      const kt = clamp((noteMidi - 60) / 36, -1, 1);
+      const cutoff = clamp(
+        eff.cutoffHz *
+          Math.pow(
+            2,
+            driftCutoffOct +
+              kt * patch.filter.keytrack +
+              (velocity - 0.5) * patch.voicing.velocityToCutoff * 1.6 +
+              staticMods.cutoffOctaves,
+          ),
+        40,
+        18000,
+      );
+      const envMult = Math.pow(2, clamp(env2CutoffSum * 3.5, -4, 4));
+      const peak = clamp(cutoff * envMult, 40, 18000);
+      const sustain = clamp(
+        cutoff + (peak - cutoff) * patch.env2.sustain,
+        40,
+        18000,
+      );
+      return { cutoff, peak, sustain };
+    };
+
+    const initFreq = baseBiquadFreq(midi);
+    const biquadTargets: BiquadFilterNode[] = [];
+    if (biquad1) {
+      biquad1.type = filterType;
+      biquad1.Q.setValueAtTime(qVal, startTime);
+      biquad1.frequency.setValueAtTime(initFreq.cutoff, startTime);
+      biquadTargets.push(biquad1);
+    }
+    if (biquad2) {
+      biquad2.type = 'lowpass';
+      biquad2.Q.setValueAtTime(Math.max(0.7, qVal * 0.65), startTime);
+      biquad2.frequency.setValueAtTime(initFreq.cutoff, startTime);
+      biquadTargets.push(biquad2);
+    }
+
+    // Wire filterBus -> driveShaper -> biquad1 -> biquad2 -> ampGain
+    let head: AudioNode = filterBus;
+    if (driveShaper) {
+      head.connect(driveShaper);
+      head = driveShaper;
+    }
+    if (biquad1) {
+      head.connect(biquad1);
+      head = biquad1;
+    }
+    if (biquad2) {
+      head.connect(biquad2);
+      head = biquad2;
+    }
+    head.connect(ampGain);
+    bypassBus.connect(ampGain);
+
+    ampGain.connect(tremGain);
+    if (panNode) {
+      tremGain.connect(panNode);
+      panNode.connect(this.voiceSum);
+    } else {
+      tremGain.connect(this.voiceSum);
+    }
+
+    const pitchTargets: Array<OscillatorNode & { dataset?: Record<string, string> }> = [];
+    const spawnOsc = (
+      cfg: SynthPatch['oscA'],
+      effectiveWtPos: number,
+      effectiveWarp: number,
+      effectiveLevel: number,
+      toFilter: boolean,
+      fmRatio: number,
+    ) => {
+      if (!cfg.enabled || effectiveLevel <= 0.001) return;
+      const osc = trackNode(
+        ctx.createOscillator!(),
+      ) as OscillatorNode & { dataset?: Record<string, string> };
+      osc.dataset = { oct: String(cfg.octave), semi: String(cfg.semitone) };
+
+      const targetMidi = midi + cfg.octave * 12 + cfg.semitone;
+      const targetFreq = midiToFreq(targetMidi);
+      const startFreq =
+        patch.voicing.glideSec > 0.002 &&
+        this.lastMonoMidi !== null &&
+        patch.voicing.mode === 'mono'
+          ? midiToFreq(this.lastMonoMidi + cfg.octave * 12 + cfg.semitone)
+          : targetFreq;
+
+      const wave = getCachedPeriodicWave(
+        ctx,
+        cfg.wavetable,
+        clamp(effectiveWtPos + staticMods.wtPos, 0, 1),
+        cfg.warpMode,
+        clamp(effectiveWarp + staticMods.warp, 0, 1),
+      );
+      if (wave) {
+        osc.setPeriodicWave(wave);
+      } else {
+        osc.type = 'triangle';
+      }
+
+      osc.frequency.setValueAtTime(startFreq, startTime);
+      if (startFreq !== targetFreq) {
+        osc.frequency.linearRampToValueAtTime(
+          targetFreq,
+          startTime + patch.voicing.glideSec,
+        );
+      }
+      osc.detune.setValueAtTime(
+        cfg.fineCents + driftPitchCents + staticMods.finePitchCents,
+        startTime,
+      );
+
+      if (cfg.warpMode === 'fm' && effectiveWarp > 0.01) {
+        const modOsc = trackNode(ctx.createOscillator!());
+        const fmGain = trackNode(ctx.createGain!());
+        modOsc.type = 'sine';
+        modOsc.frequency.setValueAtTime(targetFreq * fmRatio, startTime);
+        fmGain.gain.setValueAtTime(
+          targetFreq * clamp(effectiveWarp + staticMods.warp, 0, 1) * 1.45,
+          startTime,
+        );
+        modOsc.connect(fmGain);
+        fmGain.connect(osc.frequency);
+        modOsc.start(startTime);
+        sourcesToStop.push(modOsc);
+      }
+
+      const gainNode = trackNode(ctx.createGain!());
+      gainNode.gain.setValueAtTime(effectiveLevel, startTime);
+      osc.connect(gainNode);
+      gainNode.connect(toFilter ? filterBus : bypassBus);
+      osc.start(startTime);
+      sourcesToStop.push(osc);
+      pitchTargets.push(osc);
+    };
+
+    spawnOsc(
+      patch.oscA,
+      eff.oscAWtPos,
+      eff.oscAWarp,
+      patch.oscA.level,
+      patch.filter.routing.a,
+      2,
+    );
+    spawnOsc(
+      patch.oscB,
+      eff.oscBWtPos,
+      eff.oscBWarp,
+      eff.oscBLevel,
+      patch.filter.routing.b,
+      3,
+    );
+
+    if (patch.sub.enabled && eff.subLevel > 0.001) {
+      const subOsc = trackNode(
+        ctx.createOscillator!(),
+      ) as OscillatorNode & { dataset?: Record<string, string> };
+      subOsc.dataset = { oct: String(patch.sub.octave), semi: '0' };
+      subOsc.type = patch.sub.shape;
+      subOsc.frequency.setValueAtTime(
+        midiToFreq(midi + patch.sub.octave * 12),
+        startTime,
+      );
+      const subGain = trackNode(ctx.createGain!());
+      subGain.gain.setValueAtTime(eff.subLevel, startTime);
+      subOsc.connect(subGain);
+      subGain.connect(patch.filter.routing.sub ? filterBus : bypassBus);
+      subOsc.start(startTime);
+      sourcesToStop.push(subOsc);
+      pitchTargets.push(subOsc);
+    }
+
+    if (
+      patch.noise.enabled &&
+      eff.noiseLevel > 0.001 &&
+      typeof ctx.createBufferSource === 'function'
+    ) {
+      const buf = getCachedNoiseBuffer(ctx, patch.noise.type);
+      if (buf) {
+        const src = trackNode(ctx.createBufferSource());
+        src.buffer = buf;
+        const isLoop = patch.noise.mode === 'loop';
+        src.loop = isLoop;
+        const offset =
+          isLoop && patch.randomPhase ? Math.random() * 1.5 : 0;
+        const noiseGain = trackNode(ctx.createGain!());
+        noiseGain.gain.setValueAtTime(eff.noiseLevel * 0.55, startTime);
+        src.connect(noiseGain);
+        noiseGain.connect(patch.filter.routing.noise ? filterBus : bypassBus);
+        src.start(startTime, offset);
+        sourcesToStop.push(src);
+      }
+    }
+
+    // Amp & Mod envelopes
+    const peakAmp = clamp(velocity * (1 + staticMods.level * 0.5) * 0.85, 0.04, 1.15);
+    const sustainAmp = Math.max(0.0001, peakAmp * clamp(patch.env1.sustain, 0, 1));
+    const ampAtk = clamp(eff.env1Attack, 0.002, 4);
+    const ampDec = clamp(patch.env1.decaySec, 0.01, 6);
+    const modAtk = clamp(patch.env2.attackSec, 0.002, 4);
+    const modDec = clamp(eff.env2Decay, 0.01, 6);
+
+    const scheduleEnvelopes = (t: number) => {
+      ampGain.gain.cancelScheduledValues(t);
+      ampGain.gain.setValueAtTime(0.0001, t);
+      ampGain.gain.linearRampToValueAtTime(peakAmp, t + ampAtk);
+      ampGain.gain.exponentialRampToValueAtTime(sustainAmp, t + ampAtk + ampDec);
+
+      if (Math.abs(env2CutoffSum) > 0.005) {
+        const freq = baseBiquadFreq(midi);
+        for (const bq of biquadTargets) {
+          bq.frequency.cancelScheduledValues(t);
+          bq.frequency.setValueAtTime(freq.cutoff, t);
+          bq.frequency.linearRampToValueAtTime(freq.peak, t + modAtk);
+          bq.frequency.exponentialRampToValueAtTime(
+            Math.max(40, freq.sustain),
+            t + modAtk + modDec,
+          );
+        }
+      }
+    };
+
+    scheduleEnvelopes(startTime);
+
+    // LFO 1 / LFO 2 allocations (strictly on-demand when referenced)
+    const attachLfo = (srcName: 'lfo1' | 'lfo2') => {
+      const routes = patch.modMatrix.filter((r) => r.source === srcName);
+      if (routes.length === 0) return;
+
+      const cfg = srcName === 'lfo1' ? patch.lfo1 : patch.lfo2;
+      const lfoOsc = trackNode(ctx.createOscillator!());
+      lfoOsc.type = mapLfoOscType(cfg.shape);
+      lfoOsc.frequency.setValueAtTime(
+        lfoRateToHz(
+          cfg,
+          this.bpm,
+          srcName === 'lfo1' ? eff.lfo1Rate : cfg.rateHz,
+        ),
+        startTime,
+      );
+
+      const riseGain = trackNode(ctx.createGain!());
+      if (cfg.riseSec > 0.01 && cfg.mode !== 'free') {
+        riseGain.gain.setValueAtTime(0.0001, startTime);
+        riseGain.gain.linearRampToValueAtTime(1, startTime + cfg.riseSec);
+      } else {
+        riseGain.gain.setValueAtTime(1, startTime);
+      }
+
+      if (cfg.mode === 'env') {
+        const hz = lfoRateToHz(cfg, this.bpm);
+        const cycle = clamp(1 / hz, 0.08, 4);
+        riseGain.gain.linearRampToValueAtTime(
+          0.0001,
+          startTime + Math.max(cfg.riseSec, 0.02) + cycle,
+        );
+      }
+
+      lfoOsc.connect(riseGain);
+      lfoOsc.start(startTime);
+      sourcesToStop.push(lfoOsc);
+
+      for (const route of routes) {
+        const scale = trackNode(ctx.createGain!());
+        if (route.destination === 'cutoff' && biquadTargets.length > 0) {
+          scale.gain.setValueAtTime(
+            clamp(route.amount, -1, 1) * initFreq.cutoff * 0.85,
+            startTime,
+          );
+          riseGain.connect(scale);
+          for (const bq of biquadTargets) {
+            scale.connect(bq.frequency);
+          }
+        } else if (route.destination === 'finePitch' && pitchTargets.length > 0) {
+          scale.gain.setValueAtTime(clamp(route.amount, -1, 1) * 140, startTime);
+          riseGain.connect(scale);
+          for (const osc of pitchTargets) {
+            scale.connect(osc.detune);
+          }
+        } else if (route.destination === 'pan' && panNode) {
+          scale.gain.setValueAtTime(clamp(route.amount, -1, 1), startTime);
+          riseGain.connect(scale);
+          scale.connect(panNode.pan);
+        } else if (route.destination === 'level') {
+          scale.gain.setValueAtTime(
+            clamp(route.amount, -1, 1) * 0.35,
+            startTime,
+          );
+          riseGain.connect(scale);
+          scale.connect(tremGain.gain);
+        }
+      }
+    };
+
+    attachLfo('lfo1');
+    attachLfo('lfo2');
+
+    const voice: ActiveVoice = {
+      noteKey,
+      midi,
+      startedAt: startTime,
+      releasing: false,
+      scheduledReleaseAt: null,
+      disposed: false,
+      releaseTimer: null,
+      ampGain,
+      sustainAmp,
+      releaseSec: eff.env1Release,
+      pitchTargets,
+      biquadTargets,
+      baseCutoffHz: initFreq.cutoff,
+      baseBiquadFreq,
+      retriggerEnvs: scheduleEnvelopes,
+      dispose: () => {
+        if (voice.disposed) return;
+        voice.disposed = true;
+        if (voice.releaseTimer) {
+          clearTimeout(voice.releaseTimer);
+          voice.releaseTimer = null;
+        }
+        for (const src of sourcesToStop) {
+          try {
+            src.stop();
+          } catch {
+            // ignore already-stopped sources
+          }
+        }
+        for (const n of nodesToDisconnect) {
+          safeDisconnect(n);
+        }
+      },
+    };
+
+    return voice;
+  }
+}

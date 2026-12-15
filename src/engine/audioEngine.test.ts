@@ -185,13 +185,73 @@ vi.mock('tone', () => {
     Meter: vi.fn(() => makeSimpleNode()),
     connect: vi.fn(),
     disconnect: vi.fn(),
-    getContext: vi.fn(() => ({ rawContext: {} })),
+    getContext: vi.fn(() => {
+      const makeParam = (initial = 0) => ({
+        value: initial,
+        setValueAtTime: vi.fn(),
+        linearRampToValueAtTime: vi.fn(),
+        exponentialRampToValueAtTime: vi.fn(),
+        cancelScheduledValues: vi.fn(),
+      });
+      return {
+        rawContext: {},
+        sampleRate: 44100,
+        createGain: vi.fn(() => ({
+          gain: makeParam(1),
+          connect: vi.fn(),
+          disconnect: vi.fn(),
+        })),
+        createOscillator: vi.fn(() => ({
+          type: 'sine',
+          frequency: makeParam(440),
+          detune: makeParam(0),
+          setPeriodicWave: vi.fn(),
+          connect: vi.fn(),
+          disconnect: vi.fn(),
+          start: vi.fn(),
+          stop: vi.fn(),
+        })),
+        createBiquadFilter: vi.fn(() => ({
+          type: 'lowpass',
+          frequency: makeParam(2000),
+          Q: makeParam(1),
+          connect: vi.fn(),
+          disconnect: vi.fn(),
+        })),
+        createStereoPanner: vi.fn(() => ({
+          pan: makeParam(0),
+          connect: vi.fn(),
+          disconnect: vi.fn(),
+        })),
+        createWaveShaper: vi.fn(() => ({
+          curve: null,
+          connect: vi.fn(),
+          disconnect: vi.fn(),
+        })),
+        createBufferSource: vi.fn(() => ({
+          buffer: null,
+          loop: false,
+          connect: vi.fn(),
+          disconnect: vi.fn(),
+          start: vi.fn(),
+          stop: vi.fn(),
+        })),
+        createBuffer: vi.fn((_c: number, len: number) => ({
+          getChannelData: () => new Float32Array(len),
+        })),
+        createPeriodicWave: vi.fn((real: Float32Array, imag: Float32Array) => ({
+          real,
+          imag,
+        })),
+      };
+    }),
     Frequency: vi.fn((midi: number) => ({
       toFrequency: () => 440 * Math.pow(2, (midi - 69) / 12),
     })),
     Filter: vi.fn(() => makeSimpleNode()),
     Vibrato: vi.fn(() => makeSimpleNode()),
     Reverb: vi.fn(() => makeSimpleNode()),
+    Chorus: vi.fn(() => makeSimpleNode()),
     Limiter: MockLimiter,
     Analyser: MockAnalyser,
     Noise: MockNoise,
@@ -291,46 +351,40 @@ describe('audioEngine audit', () => {
     const tapPromise = audioEngine.triggerLiveMelodyAttack('C5', 0.8);
     audioEngine.triggerLiveMelodyRelease('C5');
     await tapPromise;
-    expect(mockState.bellCalls.triggerAttackRelease).toHaveLength(1);
-    expect(mockState.bellCalls.triggerAttackRelease[0][0]).toBe('C5');
+    expect(audioEngine.getSynthVoiceCount('melody')).toBe(0);
 
     // Sustained polyphonic notes in Standby and during Play
     await audioEngine.triggerLiveMelodyAttack('E5', 0.78);
     await audioEngine.start();
     await audioEngine.triggerLiveMelodyAttack('G5', 0.78);
-    expect(mockState.bellCalls.triggerAttack).toHaveLength(2);
+    expect(audioEngine.getSynthVoiceCount('melody')).toBe(2);
 
     audioEngine.triggerLiveMelodyRelease('E5');
-    expect(mockState.bellCalls.triggerRelease).toHaveLength(1);
-    expect(mockState.bellCalls.triggerRelease[0][0]).toBe('E5');
+    expect(audioEngine.getSynthVoiceCount('melody')).toBe(1);
 
     audioEngine.releaseAllLiveMelody();
-    expect(mockState.bellCalls.releaseAll).toBeGreaterThanOrEqual(1);
+    expect(audioEngine.getSynthVoiceCount('melody')).toBe(0);
   });
 
-  it('switches cleanly across all 6 melody instruments and disposes previous voice rigs', async () => {
+  it('switches cleanly across all 6 melody instruments and disposes synths cleanly', async () => {
     await audioEngine.triggerLiveMelodyAttack('C5', 0.8);
-    expect(mockState.melodyPolySynths).toHaveLength(2); // Rhodes + initial lofi-bell both pass { maxPolyphony, voice }
-
-    const initialCount = mockState.melodyPolySynths.length;
+    expect(audioEngine.getSynthVoiceCount('melody')).toBe(1);
+    audioEngine.triggerLiveMelodyRelease('C5');
 
     for (const preset of MELODY_INSTRUMENTS.slice(1)) {
       useLabStore.getState().setMelody({ instrument: preset.id });
       await audioEngine.triggerLiveMelodyAttack('E5', 0.78);
+      expect(audioEngine.getSynthVoiceCount('melody')).toBe(1);
       audioEngine.triggerLiveMelodyRelease('E5');
+      expect(audioEngine.getSynthVoiceCount('melody')).toBe(0);
     }
 
-    // One new melody rig created per instrument switch, and every previous melody rig disposed
-    expect(mockState.melodyPolySynths).toHaveLength(
-      initialCount + MELODY_INSTRUMENTS.length - 1,
-    );
-    const createdMelodyRigs = mockState.melodyPolySynths.slice(1);
-    for (let i = 0; i < createdMelodyRigs.length - 1; i++) {
-      expect(createdMelodyRigs[i].dispose).toHaveBeenCalledTimes(1);
-    }
-    expect(createdMelodyRigs.at(-1)!.dispose).not.toHaveBeenCalled();
+    await audioEngine.auditionSynth('chords');
+    expect(audioEngine.getSynthVoiceCount('chords')).toBeGreaterThan(0);
 
     audioEngine.dispose();
-    expect(createdMelodyRigs.at(-1)!.dispose).toHaveBeenCalledTimes(1);
+    expect(audioEngine.getSynthVoiceCount('melody')).toBe(0);
+    expect(audioEngine.getSynthVoiceCount('chords')).toBe(0);
+    expect(audioEngine.getSynthTrackedCount('chords')).toBe(0);
   });
 });

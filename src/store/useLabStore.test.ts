@@ -274,4 +274,63 @@ describe('useLabStore', () => {
       'soft-clipper',
     ]);
   });
+
+  it('manages Serum-Lite SynthPatch presets, modMatrix, macros, melody sync, and ?p= serialization', () => {
+    const store = useLabStore.getState();
+
+    // Switching chord preset updates synths.chords
+    store.loadSynthPreset('chords', 'juno-tape-pad');
+    expect(useLabStore.getState().synths.chords.name).toBe('Juno Tape Pad');
+    expect(useLabStore.getState().synths.chords.voicing.maxVoices).toBe(8);
+
+    // Bi-directional melody instrument sync
+    store.loadSynthPreset('melody', 'tape-flute');
+    expect(useLabStore.getState().melody.instrument).toBe('tape-flute');
+    store.setMelody({ instrument: 'wurli-lead' });
+    expect(useLabStore.getState().synths.melody.id).toBe('wurli-lead');
+
+    // Mod Matrix add/update/remove & cap at 8
+    for (let i = 0; i < 10; i++) {
+      store.addModRoute('chords');
+    }
+    expect(useLabStore.getState().synths.chords.modMatrix).toHaveLength(8);
+    const firstModId = useLabStore.getState().synths.chords.modMatrix[0].id;
+    store.updateModRoute('chords', firstModId, { amount: 2.5 }); // clamps to 1
+    expect(
+      useLabStore.getState().synths.chords.modMatrix[0].amount,
+    ).toBe(1);
+    store.removeModRoute('chords', firstModId);
+    expect(useLabStore.getState().synths.chords.modMatrix).toHaveLength(7);
+
+    // Macro update & rename + patch reset
+    store.setSynthMacro('chords', 0, { value: 1.4, name: 'air' });
+    const macro0 = useLabStore.getState().synths.chords.macros[0];
+    expect(macro0.value).toBe(1);
+    expect(macro0.name).toBe('AIR');
+
+    store.resetSynthPatch('chords');
+    expect(useLabStore.getState().synths.chords.macros[0].name).toBe('TONE');
+
+    // URL round-trip preserves customized synth patches
+    store.updateSynthPatch('bass', { analogDrift: 0.65 });
+    const snapshot = extractSerializableState(useLabStore.getState());
+    const restored = deserializeLabState(serializeLabState(snapshot));
+    expect(restored?.synths.bass.analogDrift).toBe(0.65);
+
+    // Legacy ?p= payload without synths restores factory defaults cleanly
+    const legacyJson = JSON.stringify(snapshot, (k, v) =>
+      k === 'synths' ? undefined : v,
+    );
+    const bytes = new TextEncoder().encode(legacyJson);
+    let bin = '';
+    for (const b of bytes) bin += String.fromCharCode(b);
+    const legacyEncoded = btoa(bin)
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/g, '');
+    const legacyRestored = deserializeLabState(legacyEncoded);
+    expect(legacyRestored?.synths.chords.id).toBe('fm-rhodes');
+    expect(legacyRestored?.synths.melody.id).toBe('wurli-lead');
+    expect(legacyRestored?.synths.bass.voicing.mode).toBe('mono');
+  });
 });

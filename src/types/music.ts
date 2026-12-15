@@ -1,4 +1,5 @@
 import type { FxRackState } from './fx';
+import type { SynthState } from './synth';
 
 export interface ChordSlot {
   readonly id: string;
@@ -105,6 +106,7 @@ export interface SerializedLabState {
   readonly mix: Mixer;
   readonly masterMix: MasterMix;
   readonly fxRack: FxRackState;
+  readonly synths: SynthState;
   readonly bpm: number;
   readonly key: string;
   readonly activePresetId: string | null;
