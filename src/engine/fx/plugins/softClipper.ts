@@ -52,7 +52,7 @@ export function createSoftClipperPlugin(
 
           rampParam(limiter.threshold, ceiling, 0.03);
           if (silenced) return;
-          driveGain.gain.rampTo(1 + drive * 2.2, 0.03);
+          driveGain.gain.rampTo(1 + drive * drive * 1.5, 0.03);
         },
         getTelemetry() {
           return telemetry;

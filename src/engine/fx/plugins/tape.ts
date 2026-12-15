@@ -79,9 +79,9 @@ export function createTapePlugin(
         if (silenced) return;
         dryGain.gain.rampTo(1 - mix, 0.03);
         wetGain.gain.rampTo(mix, 0.03);
-        preGain.gain.rampTo(1 + sat * 1.4, 0.03);
-        wowDepthGain.gain.rampTo(wow * 0.0042, 0.04);
-        flutterDepthGain.gain.rampTo(flutter * 0.0011, 0.04);
+        preGain.gain.rampTo(1 + sat * sat * 0.6, 0.03);
+        wowDepthGain.gain.rampTo(wow * 0.002, 0.04);
+        flutterDepthGain.gain.rampTo(flutter * 0.00025, 0.04);
       },
       getTelemetry() {
         return clamp(wowLevel + flutterLevel * 0.5, 0, 1);

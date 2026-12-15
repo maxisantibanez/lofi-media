@@ -183,7 +183,7 @@ export class FxChainEngine {
   }
 
   restore(): void {
-    if (this.disposed) return;
+    if (this.disposed || !this.silenced) return;
     this.silenced = false;
     const now = Tone.now();
     for (const chain of this.chains.values()) {

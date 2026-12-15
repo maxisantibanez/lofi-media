@@ -164,6 +164,7 @@ import {
 } from '../data/synthPresets';
 import { MAX_MOD_ROUTES, TRACK_MAX_VOICES } from '../types/synth';
 import { ModularPolySynth } from './synthEngine';
+import { makeSoftClipCurve, makeTanhCurve } from './fx/dspUtils';
 import { computeModOffsets, resolveMacros } from './synthMath';
 import { getCachedPeriodicWave } from './wavetables';
 
@@ -263,6 +264,90 @@ describe('Serum-Lite Synth Engine & 16 Factory Presets', () => {
     expect(w1).toBe(w2);
     expect(w3).not.toBe(w1);
     expect(ctx.createPeriodicWave).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps small signals at unity through the factory drive, tape and clipper', () => {
+    const curves = [
+      makeTanhCurve(0.14 * 0.85, 0.12, 4097),
+      makeTanhCurve(0.22 * 0.48, 0.06, 4097),
+      makeSoftClipCurve(0.18, 0.55, 4097),
+    ];
+    for (const curve of curves) {
+      expect(curve[2048]).toBe(0);
+      expect(curve[2048 + 128]).toBeCloseTo(0.0625, 3);
+      expect(curve[2048 - 128]).toBeCloseTo(-0.0625, 3);
+    }
+  });
+
+  it('holds the actual ADSR level at note-off rather than the scheduling-time gain', () => {
+    const patch = getSynthPreset('chords', 'fm-rhodes');
+    const synth = new ModularPolySynth('chords', patch, new Tone.Gain(1));
+    const amp = () => mockAudio.contextObj.createGain.mock.results
+      .map(result => result.value.gain)
+      .reverse().find(gain => gain.exponentialRampToValueAtTime.mock.calls.length);
+    synth.triggerAttackRelease(60, 2, 1, 0.8);
+    const long = amp();
+    const sustain = long.exponentialRampToValueAtTime.mock.calls[0][0];
+    expect(long.setValueAtTime).toHaveBeenCalledWith(sustain, 3);
+    synth.triggerAttackRelease(64, 0.1, 1, 0.8);
+    const short = amp();
+    const [releaseLevel, time] = short.exponentialRampToValueAtTime.mock.calls[1];
+    expect(time).toBeCloseTo(1.1);
+    expect(releaseLevel).toBeGreaterThan(sustain);
+    expect(releaseLevel).toBeLessThan(short.linearRampToValueAtTime.mock.calls[0][0]);
+    synth.dispose();
+  });
+
+  it('separates previews, held keys and scheduled notes even at identical pitches', () => {
+    const synth = new ModularPolySynth('melody', MELODY_SYNTH_PRESETS[0], new Tone.Gain(1));
+    synth.triggerAttack(72);
+    synth.triggerAttackRelease(72, 1);
+    synth.triggerAttackRelease(72, 1, 1, 0.8, 'preview');
+    expect(synth.getActiveVoiceCount()).toBe(3);
+    synth.endPreview();
+    expect(synth.getActiveVoiceCount()).toBe(2);
+    synth.endSequence();
+    expect(synth.getActiveVoiceCount()).toBe(1);
+    synth.triggerRelease(72);
+    expect(synth.getActiveVoiceCount()).toBe(0);
+    vi.advanceTimersByTime(6500);
+    expect(synth.getTrackedVoiceCount()).toBe(0);
+    synth.dispose();
+  });
+
+  it('releases the last mono note when keys are lifted in attack order', () => {
+    const synth = new ModularPolySynth('bass', BASS_SYNTH_PRESETS[0], new Tone.Gain(1));
+    synth.triggerAttackRelease('C2', 1);
+    synth.triggerAttack('E2');
+    synth.triggerAttack('G2');
+    synth.triggerRelease('E2');
+    expect(synth.getActiveVoiceCount()).toBe(1);
+    synth.triggerRelease('G2');
+    expect(synth.getActiveVoiceCount()).toBe(0);
+    synth.dispose();
+  });
+
+  it('does not dispose the first note while the audio clock is stalled', () => {
+    const rawContext = { currentTime: 0 };
+    const context = Object.assign({}, mockAudio.contextObj, { rawContext });
+    vi.mocked(Tone.getContext).mockReturnValue(context as unknown as Tone.BaseContext);
+    try {
+      const synth = new ModularPolySynth('melody', MELODY_SYNTH_PRESETS[0], new Tone.Gain(1));
+      synth.triggerAttack(69, 0);
+      synth.triggerRelease(69, 0);
+      const amp = mockAudio.contextObj.createGain.mock.results
+        .map(result => result.value.gain)
+        .find(gain => gain.exponentialRampToValueAtTime.mock.calls.length);
+      expect(amp.exponentialRampToValueAtTime.mock.calls[1][1]).toBeCloseTo(0.04);
+      vi.advanceTimersByTime(2000);
+      expect(synth.getTrackedVoiceCount()).toBe(1);
+      rawContext.currentTime = 2;
+      vi.advanceTimersByTime(2000);
+      expect(synth.getTrackedVoiceCount()).toBe(0);
+      synth.dispose();
+    } finally {
+      vi.mocked(Tone.getContext).mockReturnValue(mockAudio.contextObj as unknown as Tone.BaseContext);
+    }
   });
 
   it('enforces maxVoices voice stealing (8/6/1), mono glide stack, and cleans up all nodes on release & dispose', () => {

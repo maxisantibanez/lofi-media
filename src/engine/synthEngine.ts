@@ -35,7 +35,6 @@ interface RawContextLike {
 }
 
 interface ActiveVoice {
-  readonly noteKey: string;
   midi: number;
   readonly startedAt: number;
   releasing: boolean;
@@ -43,7 +42,8 @@ interface ActiveVoice {
   disposed: boolean;
   releaseTimer: ReturnType<typeof setTimeout> | null;
   readonly ampGain: GainNode;
-  readonly sustainAmp: number;
+  readonly holdEnvelope: (time: number) => void;
+  preview: boolean;
   readonly releaseSec: number;
   readonly pitchTargets: Array<OscillatorNode & { dataset?: Record<string, string> }>;
   readonly biquadTargets: BiquadFilterNode[];
@@ -58,10 +58,20 @@ interface ActiveVoice {
 }
 
 const OUTPUT_TRIMS: Record<SynthTrackId, number> = {
-  chords: 0.36,
-  melody: 0.34,
-  bass: 0.52,
+  chords: 0.24,
+  melody: 0.38,
+  bass: 0.42,
 };
+
+function holdAt(param: AudioParam, time: number) {
+  if (typeof param.cancelAndHoldAtTime === 'function') {
+    param.cancelAndHoldAtTime(time);
+  } else {
+    const value = param.value;
+    param.cancelScheduledValues(time);
+    param.setValueAtTime(value, time);
+  }
+}
 
 function mapFilterType(type: SynthFilterType): BiquadFilterType {
   switch (type) {
@@ -158,6 +168,10 @@ export class ModularPolySynth {
 
   setPatch(nextPatch: SynthPatch, bpm = this.bpm): void {
     if (this.disposed) return;
+    if (nextPatch === this.patch) {
+      this.bpm = bpm;
+      return;
+    }
     const prevMode = this.patch.voicing.mode;
     this.patch = nextPatch;
     this.bpm = bpm;
@@ -201,7 +215,7 @@ export class ModularPolySynth {
       this.monoStack = [];
     }
 
-    const cap = clamp(
+    const cap = nextPatch.voicing.mode === 'mono' ? 1 : clamp(
       nextPatch.voicing.maxVoices,
       1,
       TRACK_MAX_VOICES[this.track],
@@ -215,18 +229,19 @@ export class ModularPolySynth {
     note: string | number,
     time = Tone.now(),
     velocity = 0.78,
+    scheduled = false,
   ): void {
     if (this.disposed || this.silenced) return;
     if (!this.voiceSum || typeof this.ctx.createOscillator !== 'function') {
       return;
     }
 
-    const t = Math.max(Tone.now(), time);
+    const t = Math.max(this.audioTime(), time);
     const midi = noteToMidi(note);
     const noteKey = String(midi);
     const vel = clamp(velocity, 0.05, 1);
 
-    if (this.patch.voicing.mode === 'mono') {
+    if (!scheduled && this.patch.voicing.mode === 'mono') {
       this.monoStack = this.monoStack.filter((item) => item.key !== noteKey);
       this.monoStack.push({ key: noteKey, midi, velocity: vel });
 
@@ -241,7 +256,7 @@ export class ModularPolySynth {
       }
     }
 
-    const cap = clamp(
+    const cap = this.patch.voicing.mode === 'mono' ? 1 : clamp(
       this.patch.voicing.maxVoices,
       1,
       TRACK_MAX_VOICES[this.track],
@@ -250,7 +265,7 @@ export class ModularPolySynth {
       this.stealOldestVoice(t);
     }
 
-    const voice = this.spawnVoice(noteKey, midi, vel, t);
+    const voice = this.spawnVoice(midi, vel, t);
     if (voice) {
       this.activeVoices.push(voice);
       this.trackedVoices.add(voice);
@@ -260,7 +275,7 @@ export class ModularPolySynth {
 
   triggerRelease(note: string | number, time = Tone.now()): void {
     if (this.disposed) return;
-    const t = Math.max(Tone.now(), time);
+    const t = Math.max(this.audioTime(), time);
     const midi = noteToMidi(note);
     const noteKey = String(midi);
 
@@ -282,8 +297,9 @@ export class ModularPolySynth {
 
     for (let i = this.activeVoices.length - 1; i >= 0; i--) {
       const voice = this.activeVoices[i];
-      if (voice.noteKey === noteKey && !voice.releasing) {
-        this.releaseVoice(voice, t);
+      if (voice.midi === midi && !voice.releasing) {
+        // On cold start, keydown and keyup can arrive in the same audio quantum.
+        this.releaseVoice(voice, Math.max(t, voice.startedAt + 0.04));
         break;
       }
     }
@@ -294,33 +310,47 @@ export class ModularPolySynth {
     durationSec: number,
     time = Tone.now(),
     velocity = 0.78,
-    alreadyReleasedTap = false,
+    source: 'sequence' | 'preview' | 'tap' = 'sequence',
   ): void {
     if (this.disposed || this.silenced) return;
-    const t = Math.max(Tone.now(), time);
+    const t = Math.max(this.audioTime(), time);
     const dur = Math.max(0.02, durationSec);
-    this.triggerAttack(note, t, velocity);
+    this.triggerAttack(note, t, velocity, true);
     const created = this.activeVoices[this.activeVoices.length - 1];
     const midi = noteToMidi(note);
     if (created && created.midi === midi) {
+      created.preview = source === 'preview';
       this.releaseVoice(
         created,
         t + dur,
-        alreadyReleasedTap ? null : t + dur,
+        source === 'tap' ? null : t + dur,
       );
     }
   }
 
-  releaseAll(time = Tone.now()): void {
+  endPreview(time = Tone.now()): void {
+    for (const voice of [...this.activeVoices]) {
+      if (voice.preview) this.fadeVoice(voice, time);
+    }
+  }
+
+  endSequence(time = Tone.now()): void {
+    for (const voice of [...this.activeVoices]) {
+      if (!voice.preview && voice.scheduledReleaseAt !== null) {
+        this.fadeVoice(voice, time);
+      }
+    }
+  }
+
+  releaseAll(time = Tone.now(), liveOnly = false): void {
     this.monoStack = [];
     if (this.disposed) return;
-    const t = Math.max(Tone.now(), time);
+    const t = Math.max(this.audioTime(), time);
     for (const voice of [...this.activeVoices]) {
-      voice.scheduledReleaseAt = null;
       if (!voice.releasing) {
         this.releaseVoice(voice, t, null);
-      } else {
-        this.activeVoices = this.activeVoices.filter((v) => v !== voice);
+      } else if (!liveOnly && voice.scheduledReleaseAt !== null) {
+        this.fadeVoice(voice, t);
       }
     }
   }
@@ -348,7 +378,7 @@ export class ModularPolySynth {
   }
 
   restore(): void {
-    if (this.disposed) return;
+    if (this.disposed || !this.silenced) return;
     this.silenced = false;
     const now = Tone.now();
     setGainAt(this.preGain, 1, now);
@@ -414,30 +444,55 @@ export class ModularPolySynth {
   private stealOldestVoice(time: number): void {
     if (this.activeVoices.length === 0) return;
     let idx = this.activeVoices.findIndex(
-      (v) => v.releasing && v.scheduledReleaseAt === null,
+      (v) => v.releasing && (v.scheduledReleaseAt ?? 0) <= time,
     );
     if (idx === -1) idx = this.activeVoices.findIndex((v) => v.releasing);
     if (idx === -1) idx = 0;
 
-    const [victim] = this.activeVoices.splice(idx, 1);
+    this.fadeVoice(this.activeVoices[idx], time);
+  }
+
+  private fadeVoice(victim: ActiveVoice, time: number): void {
+    this.activeVoices = this.activeVoices.filter(v => v !== victim);
     victim.releasing = true;
     if (victim.releaseTimer) {
       clearTimeout(victim.releaseTimer);
       victim.releaseTimer = null;
     }
     try {
-      const cur = Math.max(0.0001, victim.ampGain.gain.value || 0.25);
-      victim.ampGain.gain.cancelScheduledValues(time);
-      victim.ampGain.gain.setValueAtTime(cur, time);
+      if (time <= victim.startedAt) {
+        victim.ampGain.gain.cancelScheduledValues(time);
+        victim.ampGain.gain.setValueAtTime(0, time);
+      } else {
+        holdAt(victim.ampGain.gain, time);
+      }
       victim.ampGain.gain.linearRampToValueAtTime(0, time + 0.008);
     } catch {
       // ignore mock issues
     }
-    const waitMs = Math.max(12, (time - Tone.now() + 0.025) * 1000);
-    victim.releaseTimer = setTimeout(() => {
-      this.trackedVoices.delete(victim);
-      victim.dispose();
-    }, waitMs);
+    this.disposeAfter(victim, time + 0.025);
+  }
+
+  private audioTime(): number {
+    // Tone.now() includes scheduler lookahead; cleanup runs on the render clock.
+    return Tone.getContext().rawContext?.currentTime ?? Tone.now();
+  }
+
+  private disposeAfter(voice: ActiveVoice, deadline: number): void {
+    // Browser timers advance even while the audio clock is starting or suspended.
+    const clock = Tone.getContext().rawContext;
+    const cleanup = () => {
+      if (voice.disposed) return;
+      const remaining = deadline - (clock?.currentTime ?? deadline);
+      if (remaining > 0) {
+        voice.releaseTimer = setTimeout(cleanup, Math.max(20, remaining * 1000));
+        return;
+      }
+      this.activeVoices = this.activeVoices.filter(v => v !== voice);
+      this.trackedVoices.delete(voice);
+      voice.dispose();
+    };
+    voice.releaseTimer = setTimeout(cleanup, Math.max(12, (deadline - this.audioTime()) * 1000));
   }
 
   private releaseVoice(
@@ -448,17 +503,11 @@ export class ModularPolySynth {
     if (voice.disposed || voice.releasing) return;
     voice.releasing = true;
     voice.scheduledReleaseAt = scheduledUntil;
-    if (scheduledUntil === null) {
-      this.activeVoices = this.activeVoices.filter((v) => v !== voice);
-    }
 
     const rel = clamp(voice.releaseSec, 0.015, 6);
     try {
-      voice.ampGain.gain.cancelScheduledValues(time);
-      voice.ampGain.gain.setValueAtTime(
-        Math.max(0.0001, voice.ampGain.gain.value || voice.sustainAmp),
-        time,
-      );
+      // Preserve the actual ADSR level at note-off, including mid-attack taps.
+      voice.holdEnvelope(time);
       voice.ampGain.gain.exponentialRampToValueAtTime(0.0001, time + rel);
       voice.ampGain.gain.setValueAtTime(0, time + rel + 0.005);
     } catch {
@@ -468,16 +517,10 @@ export class ModularPolySynth {
     if (voice.releaseTimer) {
       clearTimeout(voice.releaseTimer);
     }
-    const waitMs = Math.max(25, (time - Tone.now() + rel + 0.06) * 1000);
-    voice.releaseTimer = setTimeout(() => {
-      this.activeVoices = this.activeVoices.filter((v) => v !== voice);
-      this.trackedVoices.delete(voice);
-      voice.dispose();
-    }, waitMs);
+    this.disposeAfter(voice, time + rel + 0.06);
   }
 
   private spawnVoice(
-    noteKey: string,
     midi: number,
     velocity: number,
     startTime: number,
@@ -512,6 +555,7 @@ export class ModularPolySynth {
     const filterBus = trackNode(ctx.createGain());
     const bypassBus = trackNode(ctx.createGain());
     const ampGain = trackNode(ctx.createGain());
+    ampGain.gain.value = 0.0001;
     const tremGain = trackNode(ctx.createGain());
     ampGain.gain.setValueAtTime(0.0001, startTime);
     tremGain.gain.setValueAtTime(1, startTime);
@@ -531,6 +575,12 @@ export class ModularPolySynth {
         ? trackNode(ctx.createWaveShaper())
         : null;
     if (driveShaper) {
+      // WaveShaper clamps its input at +/-1 even with very little drive.
+      const sourcePeak = (patch.oscA.enabled ? patch.oscA.level : 0) +
+        (patch.oscB.enabled ? eff.oscBLevel : 0) +
+        (patch.sub.enabled ? eff.subLevel : 0) +
+        (patch.noise.enabled ? eff.noiseLevel * 0.55 : 0);
+      filterBus.gain.value = 1 / Math.max(1, sourcePeak);
       driveShaper.curve = makeTanhCurve(
         driveAmount * 0.85,
         0.12,
@@ -761,7 +811,26 @@ export class ModularPolySynth {
     const modAtk = clamp(patch.env2.attackSec, 0.002, 4);
     const modDec = clamp(eff.env2Decay, 0.01, 6);
 
+    let attackStart = startTime;
+    const holdEnvelope = (time: number) => {
+      const elapsed = Math.max(0, time - attackStart);
+      const param = ampGain.gain;
+      param.cancelScheduledValues(time);
+      // A future release needs an explicit anchor: otherwise the exponential
+      // ramp starts at the end of decay and silently eats the sustain phase.
+      if (elapsed <= ampAtk) {
+        const level = 0.0001 + (peakAmp - 0.0001) * elapsed / ampAtk;
+        param.linearRampToValueAtTime(level, time);
+      } else if (elapsed <= ampAtk + ampDec) {
+        const progress = (elapsed - ampAtk) / ampDec;
+        param.exponentialRampToValueAtTime(peakAmp * (sustainAmp / peakAmp) ** progress, time);
+      } else {
+        param.setValueAtTime(sustainAmp, time);
+      }
+    };
+
     const scheduleEnvelopes = (t: number) => {
+      attackStart = t;
       ampGain.gain.cancelScheduledValues(t);
       ampGain.gain.setValueAtTime(0.0001, t);
       ampGain.gain.linearRampToValueAtTime(peakAmp, t + ampAtk);
@@ -857,7 +926,6 @@ export class ModularPolySynth {
     attachLfo('lfo2');
 
     const voice: ActiveVoice = {
-      noteKey,
       midi,
       startedAt: startTime,
       releasing: false,
@@ -865,7 +933,8 @@ export class ModularPolySynth {
       disposed: false,
       releaseTimer: null,
       ampGain,
-      sustainAmp,
+      holdEnvelope,
+      preview: false,
       releaseSec: eff.env1Release,
       pitchTargets,
       biquadTargets,

@@ -11,7 +11,7 @@ import {
 } from '../types/music';
 import { DustyKit } from './dustyKit';
 import { drumOffset } from './drumEngine';
-import { clamp, setGainAt } from './fx/dspUtils';
+import { clamp, makeSoftClipCurve, setGainAt } from './fx/dspUtils';
 import { FxChainEngine } from './fx/fxChainEngine';
 import { humanizeChord } from './humanizer';
 import { melodyPhrase, noteLength } from './melodyEngine';
@@ -127,6 +127,7 @@ class AudioEngine {
   private initPromise: Promise<void> | null = null;
 
   private limiter: Tone.Limiter | null = null;
+  private peakGuard: Tone.WaveShaper | null = null;
   private analyser: Tone.Analyser | null = null;
 
   private vinylNoise: Tone.Noise | null = null;
@@ -161,6 +162,7 @@ class AudioEngine {
     // Avoid polyfill graph traversal across every parallel wet/dry path on long racks.
     if (typeof AudioContext !== 'undefined' && !(Tone.getContext().rawContext instanceof AudioContext)) {
       Tone.setContext(new AudioContext({latencyHint:'interactive'}),true);
+      Tone.getContext().lookAhead = 0.04;
     }
     await Tone.start();
 
@@ -169,6 +171,9 @@ class AudioEngine {
     this.fxEngine = new FxChainEngine();
     this.masterGain = new Tone.Gain(0);
     this.limiter = new Tone.Limiter(-1);
+    // Tone.Limiter is a compressor with finite attack, not a sample ceiling.
+    // Pass normal levels unchanged; bound even instantaneous overloads to -1 dBFS.
+    this.peakGuard = new Tone.WaveShaper(makeSoftClipCurve(0, 0.8, 4097));
     this.analyser = new Tone.Analyser('waveform', 256);
 
     const masterInput = this.fxEngine.getBusInput('master');
@@ -208,8 +213,9 @@ class AudioEngine {
 
     this.fxEngine.getBusOutput('master').connect(this.masterGain);
     this.masterGain.connect(this.limiter);
-    this.limiter.connect(this.analyser);
-    this.limiter.connect(masterMeter);
+    this.limiter.connect(this.peakGuard);
+    this.peakGuard.connect(this.analyser);
+    this.peakGuard.connect(masterMeter);
     this.analyser.connect(Tone.getDestination());
 
     this.fxEngine.syncAll(fxRack, bpm);
@@ -228,7 +234,7 @@ class AudioEngine {
     this.vinylGain = new Tone.Gain(0);
     this.vinylNoise.connect(this.vinylBandpass);
     this.vinylBandpass.connect(this.vinylGain);
-    this.vinylGain.connect(this.limiter);
+    this.vinylGain.connect(this.masterGain);
 
     this.crackleNoise = new Tone.Noise({
       type: 'white',
@@ -242,7 +248,7 @@ class AudioEngine {
     this.crackleGain = new Tone.Gain(0);
     this.crackleNoise.connect(this.crackleHp);
     this.crackleHp.connect(this.crackleGain);
-    this.crackleGain.connect(this.limiter);
+    this.crackleGain.connect(this.masterGain);
 
     this.crackleLoop = new Tone.Loop((time) => {
       const state = useLabStore.getState();
@@ -373,7 +379,7 @@ class AudioEngine {
         }
       }
       if (state.melody.enabled !== prevState.melody.enabled) {
-        if (!state.melody.enabled) this.synths.get('melody')?.releaseAll();
+        if (!state.melody.enabled) this.synths.get('melody')?.endSequence();
       }
       if (state.drums.enabled !== prevState.drums.enabled) {
         this.prepareVoices();
@@ -495,6 +501,7 @@ class AudioEngine {
   }
 
   async triggerLiveMelodyAttack(note: string, velocity = 0.78): Promise<void> {
+    if (this.liveHeldNotes.has(note)) return;
     this.pendingLiveReleases.delete(note);
     this.liveHeldNotes.add(note);
 
@@ -502,14 +509,13 @@ class AudioEngine {
     const state = useLabStore.getState();
     const synth = this.synths.get('melody');
     synth?.restore();
-    synth?.setPatch(state.synths.melody, state.bpm);
     this.fxEngine?.restore();
     this.syncMix(state.mix, state.masterMix);
 
     if (this.pendingLiveReleases.has(note)) {
       this.pendingLiveReleases.delete(note);
       this.liveHeldNotes.delete(note);
-      synth?.triggerAttackRelease(note, 0.22, Tone.now(), velocity, true);
+      synth?.triggerAttackRelease(note, 0.12, Tone.now(), velocity, 'tap');
       return;
     }
 
@@ -534,7 +540,7 @@ class AudioEngine {
   releaseAllLiveMelody(): void {
     this.liveHeldNotes.clear();
     this.pendingLiveReleases.clear();
-    this.synths.get('melody')?.releaseAll();
+    this.synths.get('melody')?.releaseAll(Tone.now(), true);
   }
 
   async previewChord(slotId: string): Promise<void> {
@@ -551,13 +557,15 @@ class AudioEngine {
     const chord = { ...resolved[slotIndex], muted: false };
     const events = humanizeChord(chord, slotIndex, state.bpm, state.humanize);
     const now = Tone.now() + 0.015;
+    this.synths.get('chords')?.endPreview(now);
+    this.synths.get('bass')?.endPreview(now);
 
     for (const ev of events) {
       const dur = Math.min(ev.durationSec, 1.35);
       const t = now + ev.offsetSec;
       this.synths
         .get(ev.track)
-        ?.triggerAttackRelease(ev.note, dur, t, ev.velocity);
+        ?.triggerAttackRelease(ev.note, dur, t, ev.velocity, 'preview');
     }
   }
 
@@ -576,21 +584,22 @@ class AudioEngine {
     const selected =
       resolved.find((c) => c.slotId === state.selectedSlotId) ?? resolved[0];
     const now = Tone.now() + 0.015;
+    synth.endPreview(now);
 
     if (track === 'chords') {
       const notes = selected?.voicingNotes ?? ['F3', 'A3', 'C4', 'E4'];
       notes.forEach((note, idx) => {
-        synth.triggerAttackRelease(note, 1.1, now + idx * 0.022, 0.78);
+        synth.triggerAttackRelease(note, 1.1, now + idx * 0.022, 0.78, 'preview');
       });
     } else if (track === 'bass') {
       const bassNote = selected?.bassNote ?? 'F2';
-      synth.triggerAttackRelease(bassNote, 0.9, now, 0.85);
+      synth.triggerAttackRelease(bassNote, 0.9, now, 0.85, 'preview');
     } else {
       const figure = (selected?.voicingNotes.slice(0, 3) ?? ['C5', 'E5', 'G5']).map(
         (n) => (/\d$/.test(n) ? n.replace(/\d+$/, (d) => String(Math.min(6, Number(d) + 1))) : n),
       );
       figure.forEach((note, idx) => {
-        synth.triggerAttackRelease(note, 0.28, now + idx * 0.16, 0.78);
+        synth.triggerAttackRelease(note, 0.28, now + idx * 0.16, 0.78, 'preview');
       });
     }
   }
@@ -666,6 +675,8 @@ class AudioEngine {
     this.crackleLoop?.dispose();
     this.crackleLoop = null;
     this.limiter?.dispose();
+    this.peakGuard?.dispose();
+    this.peakGuard = null;
     this.analyser?.dispose();
     this.vinylNoise?.dispose();
     this.vinylBandpass?.dispose();

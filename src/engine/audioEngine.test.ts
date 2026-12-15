@@ -366,6 +366,28 @@ describe('audioEngine audit', () => {
     expect(audioEngine.getSynthVoiceCount('melody')).toBe(0);
   });
 
+  it('replaces the previous pad preview instead of stacking full chords', async () => {
+    const [first, second] = useLabStore.getState().slots;
+    await audioEngine.previewChord(second.id);
+    const count = audioEngine.getSynthVoiceCount('chords');
+    expect(count).toBeGreaterThan(0);
+    await audioEngine.previewChord(first.id);
+    await audioEngine.previewChord(second.id);
+    expect(audioEngine.getSynthVoiceCount('chords')).toBe(count);
+    expect(audioEngine.getSynthVoiceCount('bass')).toBe(1);
+  });
+
+  it('does not double-trigger a held key or cut it when disabling the sequence', async () => {
+    const store = useLabStore.getState();
+    store.setMelody({ enabled: true });
+    await audioEngine.triggerLiveMelodyAttack('C5');
+    await audioEngine.triggerLiveMelodyAttack('C5');
+    store.setMelody({ enabled: false });
+    expect(audioEngine.getSynthVoiceCount('melody')).toBe(1);
+    audioEngine.triggerLiveMelodyRelease('C5');
+    expect(audioEngine.getSynthVoiceCount('melody')).toBe(0);
+  });
+
   it('switches cleanly across all 6 melody instruments and disposes synths cleanly', async () => {
     await audioEngine.triggerLiveMelodyAttack('C5', 0.8);
     expect(audioEngine.getSynthVoiceCount('melody')).toBe(1);

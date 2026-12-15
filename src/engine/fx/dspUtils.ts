@@ -84,12 +84,13 @@ export function makeTanhCurve(
   length = 2048,
 ): Float32Array {
   const curve = new Float32Array(length);
-  const k = 1 + clamp(drive, 0, 1) * 10;
-  const norm = Math.tanh(k) || 1;
+  // Unity small-signal slope. Normalizing by tanh(k) amplified every quiet
+  // voice, then amplified the entire mix again in the cassette stage.
+  const k = clamp(drive, 0, 1) * 3;
   for (let i = 0; i < length; i++) {
     const x = (i * 2) / (length - 1) - 1;
-    const biased = x + asymmetry * (x * x);
-    curve[i] = clamp(Math.tanh(biased * k) / norm, -1, 1);
+    const biased = x + asymmetry * drive * x * x;
+    curve[i] = k ? Math.tanh(biased * k) / k : x;
   }
   return curve;
 }
@@ -100,12 +101,12 @@ export function makeSoftClipCurve(
   length = 2048,
 ): Float32Array {
   const curve = new Float32Array(length);
-  const k = 1 + clamp(drive, 0, 1) * 7;
-  const knee = 0.65 + clamp(softness, 0, 1) * 2.4;
-  const norm = Math.tanh(k / knee) || 1;
+  const knee = (1 - clamp(softness, 0, 1) * 0.58) / (1 + clamp(drive, 0, 1));
   for (let i = 0; i < length; i++) {
     const x = (i * 2) / (length - 1) - 1;
-    curve[i] = clamp(Math.tanh((x * k) / knee) / norm, -1, 1);
+    const excess = Math.abs(x) - knee;
+    curve[i] = excess <= 0 ? x : Math.sign(x) *
+      (knee + (1 - knee) * Math.tanh(excess / (1 - knee)));
   }
   return curve;
 }
