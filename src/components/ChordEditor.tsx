@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { CHORD_SYNTH_PRESETS } from '../data/synthPresets';
+import { InstrumentSelect } from './Library';
 import { audioEngine } from '../engine/audioEngine';
 import { resolveProgression } from '../engine/voiceLeading';
 import { MAX_SLOTS, MIN_SLOTS, useLabStore } from '../store/useLabStore';
@@ -74,8 +74,6 @@ export const ChordEditor: React.FC = () => {
   const removeSlot = useLabStore((s) => s.removeSlot);
   const duplicatePad = useLabStore((s) => s.duplicatePad);
   const toggleMuteSlot = useLabStore((s) => s.toggleMuteSlot);
-  const chordSynth = useLabStore((s) => s.synths.chords);
-  const loadSynthPreset = useLabStore((s) => s.loadSynthPreset);
   const openSynthEditor = useLabStore((s) => s.openSynthEditor);
 
   const selectedIndex = slots.findIndex((s) => s.id === selectedSlotId);
@@ -157,20 +155,7 @@ export const ChordEditor: React.FC = () => {
       <div className="editor-synth-bar">
         <label>
           <span>Timbre</span>
-          <select
-            aria-label="Chord instrument"
-            value={chordSynth.id}
-            onChange={(e) => loadSynthPreset('chords', e.target.value)}
-          >
-            {!CHORD_SYNTH_PRESETS.some((p) => p.id === chordSynth.id) && (
-              <option value={chordSynth.id}>{chordSynth.name}</option>
-            )}
-            {CHORD_SYNTH_PRESETS.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
+          <InstrumentSelect track="chords" label="Chord instrument"/>
         </label>
         <button
           type="button"

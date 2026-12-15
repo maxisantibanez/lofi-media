@@ -82,6 +82,20 @@ vi.mock('tone', () => {
     Delay: vi.fn(() => makeNode('Delay')),
     FeedbackDelay: vi.fn(() => makeNode('FeedbackDelay')),
     LFO: vi.fn(() => makeNode('LFO')),
+    Noise: vi.fn(() => makeNode('Noise')),
+    Compressor: vi.fn(() => makeNode('Compressor')),
+    Chorus: vi.fn(() => makeNode('Chorus')),
+    Tremolo: vi.fn(() => makeNode('Tremolo')),
+    Analyser: vi.fn(() => ({
+      ...makeNode('Analyser'),
+      getValue: () => [new Float32Array([1, -1]), new Float32Array([-1, 1])],
+    })),
+    MidSideSplit: vi.fn(() => ({
+      ...makeNode('Split'),
+      mid: { connect: vi.fn() },
+      side: { chain: vi.fn() },
+    })),
+    MidSideMerge: vi.fn(() => makeNode('Merge')),
     Reverb: vi.fn(() => makeNode('Reverb')),
     Limiter: vi.fn(() => makeNode('Limiter')),
   };
@@ -108,8 +122,8 @@ describe('FX plugin registry & dynamic chain engine', () => {
     vi.clearAllMocks();
   });
 
-  it('registers all 8 core plugins with valid defaults inside parameter bounds', () => {
-    expect(FX_PLUGIN_LIST).toHaveLength(8);
+  it('registers all 17 plugins with valid defaults inside parameter bounds', () => {
+    expect(FX_PLUGIN_LIST).toHaveLength(17);
     expect(FX_PLUGINS_BY_CATEGORY.map((c) => c.category)).toEqual([
       ...FX_CATEGORIES,
     ]);
@@ -176,6 +190,37 @@ describe('FX plugin registry & dynamic chain engine', () => {
         expect(created.dispose).toHaveBeenCalled();
       }
     }
+  });
+
+  it.each(['transient-shaper', 'bitcrusher'] as const)(
+    'keeps the %s fallback connected without AudioWorklet',
+    async (type) => {
+      const node = createFxNode(type, FX_PLUGINS[type].defaultParams, 80);
+      await Promise.resolve();
+      node.update(FX_PLUGINS[type].defaultParams, 110);
+      expect(
+        fxMock.createdNodes.find((n) => n.kind === 'WaveShaper'),
+      ).toBeDefined();
+      expect(
+        fxMock.gainNodes.some((g) =>
+          g.gain.rampTo.mock.calls.some(([v, t]) => v === 1 && t === 0.02),
+        ),
+      ).toBe(true);
+      node.dispose();
+    },
+  );
+
+  it('reads phase cancellation from the stereo analyser', () => {
+    const node = createFxNode(
+      'stereo-imager',
+      FX_PLUGINS['stereo-imager'].defaultParams,
+      80,
+    );
+    expect(node.getStereoTelemetry?.().correlation).toBe(-1);
+    node.dispose();
+    const split = fxMock.createdNodes.find((n) => n.kind === 'Split')!;
+    expect(split.disconnect).not.toHaveBeenCalled();
+    expect(split.dispose).toHaveBeenCalledOnce();
   });
 
   it('wires, reorders, bypasses without reconnecting, and strictly disposes removed FX nodes', () => {

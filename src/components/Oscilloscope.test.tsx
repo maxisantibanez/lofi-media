@@ -35,6 +35,7 @@ describe('Oscilloscope rAF lifecycle', () => {
   });
 
   it('pauses requestAnimationFrame when inactive and resumes cleanly when active', async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
     let rafQueue: Array<{ id: number; cb: FrameRequestCallback }> = [];
     let nextRafId = 1;
     const rafSpy = vi

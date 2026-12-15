@@ -2,6 +2,7 @@ import {
   FX_CATEGORIES,
   type FxCategory,
   type FxInstance,
+  type FxParamDef,
   type FxPluginMeta,
   type FxPluginType,
   type FxRackState,
@@ -16,6 +17,17 @@ import { createSidechainPlugin } from './plugins/sidechain';
 import { createSoftClipperPlugin } from './plugins/softClipper';
 import { createTapePlugin } from './plugins/tape';
 import { createTapeDelayPlugin } from './plugins/tapeDelay';
+import { createVinylNoisePlugin } from './plugins/vinylNoise';
+import { createEqPlugin } from './plugins/eq';
+import { createCompressorPlugin } from './plugins/compressor';
+import { createTransientShaperPlugin } from './plugins/transientShaper';
+import {
+  createAutoFilterPlugin,
+  createChorusPlugin,
+  createPhaserPlugin,
+  createTremoloPlugin,
+} from './plugins/modulation';
+import { createStereoImagerPlugin } from './plugins/stereoImager';
 import type { FxDspNode } from './types';
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
@@ -204,7 +216,8 @@ const SIDECHAIN_PARAMS: FxPluginMeta['params'] = [
     step: 1,
     defaultValue: 1,
     options: SIDECHAIN_RATE_OPTIONS,
-    format: (v) => SIDECHAIN_RATE_OPTIONS[Math.round(clamp(v, 0, 2))]?.label ?? '1/4',
+    format: (v) =>
+      SIDECHAIN_RATE_OPTIONS[Math.round(clamp(v, 0, 2))]?.label ?? '1/4',
   },
   {
     key: 'depth',
@@ -236,7 +249,8 @@ const TAPE_DELAY_PARAMS: FxPluginMeta['params'] = [
     step: 1,
     defaultValue: 2,
     options: DELAY_SYNC_OPTIONS,
-    format: (v) => DELAY_SYNC_OPTIONS[Math.round(clamp(v, 0, 4))]?.label ?? '1/8.',
+    format: (v) =>
+      DELAY_SYNC_OPTIONS[Math.round(clamp(v, 0, 4))]?.label ?? '1/8.',
   },
   {
     key: 'time',
@@ -356,7 +370,189 @@ const SOFT_CLIPPER_PARAMS: FxPluginMeta['params'] = [
   },
 ];
 
+function knob(
+  key: string,
+  label: string,
+  defaultValue: number,
+  min = 0,
+  max = 1,
+  step = 0.01,
+  format: FxParamDef['format'] = pct,
+): FxParamDef {
+  return {
+    key,
+    label,
+    defaultValue,
+    min,
+    max,
+    step,
+    format,
+    bipolar: min < 0 && max === -min,
+  };
+}
+function choice(
+  key: string,
+  label: string,
+  labels: string[],
+  defaultValue = 0,
+): FxParamDef {
+  return {
+    ...knob(
+      key,
+      label,
+      defaultValue,
+      0,
+      labels.length - 1,
+      1,
+      (v) => labels[Math.round(v)],
+    ),
+    kind: 'select',
+    options: labels.map((label, value) => ({ label, value })),
+  };
+}
+function plugin(
+  type: FxPluginType,
+  name: string,
+  shortName: string,
+  category: FxCategory,
+  tagline: string,
+  params: FxParamDef[],
+): FxPluginMeta {
+  return {
+    type,
+    name,
+    shortName,
+    category,
+    tagline,
+    params,
+    defaultParams: buildDefaultParams(params),
+  };
+}
+const rate = knob(
+  'rate',
+  'Rate',
+  0.6,
+  0.05,
+  12,
+  0.05,
+  (v) => `${v.toFixed(2)}Hz`,
+);
+const depth = knob('depth', 'Depth', 0.55);
+const sync = choice('sync', 'Sync', ['Hz', '1m', '1/2', '1/4', '1/8']);
+const ms = (v: number) => `${Math.round(v * 1000)}ms`;
+const toneBand = (key: string, value: number) =>
+  knob(key, key, value, -12, 12, 0.5, dbFmt);
+
 export const FX_PLUGINS: Record<FxPluginType, FxPluginMeta> = {
+  'vinyl-noise': plugin(
+    'vinyl-noise',
+    'Vinyl Noise',
+    'NOISE',
+    'LO-FI TEXTURE',
+    'Surface & air',
+    [
+      choice('texture', 'Bed', ['Vinyl', 'Tape Hiss', 'Rain', 'Room']),
+      choice('follow', 'Follow', ['Off', 'On'], 1),
+      knob('volume', 'Volume', 0.3),
+      knob('tone', 'Tone', 3200, 600, 14000, 50, hz),
+    ],
+  ),
+  eq: plugin('eq', 'Tilt EQ', 'EQ', 'FILTER & TONE', 'Three-band contour', [
+    choice('mode', 'Mode', ['3-Band', 'Tilt']),
+    toneBand('low', 1.5),
+    toneBand('mid', -1),
+    toneBand('high', 1),
+    knob('hpf', 'HPF', 30, 20, 400, 1, hz),
+    knob('tilt', 'Tilt', 0, -1),
+  ]),
+  compressor: plugin(
+    'compressor',
+    'SP-303 Glue',
+    'COMP',
+    'DYNAMICS',
+    'Parallel compressor',
+    [
+      knob('threshold', 'Thresh', -20, -48, 0, 0.5, dbFmt),
+      knob('ratio', 'Ratio', 4, 1, 20, 0.5, (v) => `${v}:1`),
+      knob('attack', 'Attack', 0.012, 0.001, 0.2, 0.001, ms),
+      knob('release', 'Release', 0.18, 0.03, 1, 0.01, ms),
+      knob('makeup', 'Makeup', 3, 0, 18, 0.5, dbFmt),
+      knob('mix', 'Mix', 0.85),
+    ],
+  ),
+  'transient-shaper': plugin(
+    'transient-shaper',
+    'Transient',
+    'SHAPE',
+    'DYNAMICS',
+    'Attack / sustain',
+    [knob('attack', 'Attack', 0, -1), knob('sustain', 'Sustain', 0, -1)],
+  ),
+  'auto-filter': plugin(
+    'auto-filter',
+    'Auto Filter',
+    'AUTO',
+    'FILTER & TONE',
+    'Resonant sweep',
+    [
+      sync,
+      { ...knob('cutoff', 'Cutoff', 1500, 80, 12000, 10, hz), scale: 'log' },
+      knob('resonance', 'Reso', 2, 0.5, 12, 0.1, (v) => `Q ${v.toFixed(1)}`),
+      rate,
+      depth,
+    ],
+  ),
+  'juno-chorus': plugin(
+    'juno-chorus',
+    'Juno Chorus',
+    'JUNO',
+    'MOD & SPACE',
+    'Stereo ensemble',
+    [
+      choice('mode', 'Mode', ['I', 'II']),
+      rate,
+      depth,
+      knob('mix', 'Mix', 0.42),
+    ],
+  ),
+  'tremolo-autopan': plugin(
+    'tremolo-autopan',
+    'Trem / Pan',
+    'PAN',
+    'MOD & SPACE',
+    'Stereo oscillator',
+    [
+      choice('mode', 'Mode', ['Tremolo', 'Auto-Pan']),
+      sync,
+      rate,
+      depth,
+      knob('phase', 'Phase', 0, 0, 180, 1, (v) => `${v}°`),
+    ],
+  ),
+  phaser: plugin(
+    'phaser',
+    'Phaser',
+    'PHASE',
+    'MOD & SPACE',
+    'All-pass cascade',
+    [
+      choice('stages', 'Stages', ['4', '6']),
+      rate,
+      depth,
+      knob('feedback', 'Feedback', 0.3, 0, 0.85),
+    ],
+  ),
+  'stereo-imager': plugin(
+    'stereo-imager',
+    'Stereo Imager',
+    'IMAGE',
+    'MASTER',
+    'Mid / side matrix',
+    [
+      knob('width', 'Width', 1, 0, 2),
+      knob('crossover', 'Mono bass', 110, 60, 250, 1, hz),
+    ],
+  ),
   tape: {
     type: 'tape',
     name: 'Cassette Tape',
@@ -431,7 +627,8 @@ export const FX_PLUGINS: Record<FxPluginType, FxPluginMeta> = {
   },
 };
 
-export const FX_PLUGIN_LIST: readonly FxPluginMeta[] = Object.values(FX_PLUGINS);
+export const FX_PLUGIN_LIST: readonly FxPluginMeta[] =
+  Object.values(FX_PLUGINS);
 
 export const FX_PLUGINS_BY_CATEGORY: ReadonlyArray<{
   readonly category: FxCategory;
@@ -532,6 +729,15 @@ const FX_BUILDERS: Record<
   FxPluginType,
   (params: Readonly<Record<string, number>>, bpm: number) => FxDspNode
 > = {
+  'vinyl-noise': createVinylNoisePlugin,
+  eq: createEqPlugin,
+  compressor: createCompressorPlugin,
+  'transient-shaper': createTransientShaperPlugin,
+  'auto-filter': createAutoFilterPlugin,
+  'juno-chorus': createChorusPlugin,
+  'tremolo-autopan': createTremoloPlugin,
+  phaser: createPhaserPlugin,
+  'stereo-imager': createStereoImagerPlugin,
   tape: createTapePlugin,
   bitcrusher: createBitcrusherPlugin,
   saturator: createSaturatorPlugin,

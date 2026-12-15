@@ -1,6 +1,37 @@
 import * as Tone from 'tone';
-import type { FxPluginType } from '../../types/fx';
+import type { FxPluginType, FxStereoTelemetry } from '../../types/fx';
 import type { FxDspNode } from './types';
+
+const workletLoadsByContext = new WeakMap<
+  object,
+  Map<string, Promise<boolean>>
+>();
+
+export async function ensureWorkletLoaded(
+  rawContext: unknown,
+  url: string,
+): Promise<boolean> {
+  if (!rawContext || typeof rawContext !== 'object') return false;
+  const audioCtx = rawContext as {
+    audioWorklet?: { addModule?: (moduleUrl: string) => Promise<void> };
+  };
+  if (typeof audioCtx.audioWorklet?.addModule !== 'function') return false;
+
+  let byUrl = workletLoadsByContext.get(rawContext);
+  if (!byUrl) {
+    byUrl = new Map();
+    workletLoadsByContext.set(rawContext, byUrl);
+  }
+  let pending = byUrl.get(url);
+  if (!pending) {
+    pending = audioCtx.audioWorklet
+      .addModule(url)
+      .then(() => true)
+      .catch(() => false);
+    byUrl.set(url, pending);
+  }
+  return pending;
+}
 
 export function clamp(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) return min;
@@ -119,6 +150,46 @@ export function delaySyncToSeconds(
   return clamp(sec, 0.04, 1.15);
 }
 
+export function lfoSyncToHz(
+  syncIndex: number,
+  rateHz: number,
+  bpm: number,
+  minHz = 0.05,
+  maxHz = 16,
+): number {
+  const safeBpm = clamp(bpm || 82, 40, 200);
+  const beatHz = safeBpm / 60;
+  const idx = Math.round(clamp(syncIndex, 0, 4));
+  let hz: number;
+  switch (idx) {
+    case 1:
+      hz = beatHz * 0.25;
+      break;
+    case 2:
+      hz = beatHz * 0.5;
+      break;
+    case 3:
+      hz = beatHz;
+      break;
+    case 4:
+      hz = beatHz * 2;
+      break;
+    default:
+      hz = rateHz;
+      break;
+  }
+  return clamp(hz, minHz, maxHz);
+}
+
+export function makeRectifyCurve(gain = 4.2, length = 1024): Float32Array {
+  const curve = new Float32Array(length);
+  for (let i = 0; i < length; i++) {
+    const x = (i * 2) / (length - 1) - 1;
+    curve[i] = clamp(Math.abs(x) * gain, 0, 1);
+  }
+  return curve;
+}
+
 export interface ManagedPluginSetup {
   readonly extraGains?: readonly Tone.Gain[];
   readonly disposables: readonly { dispose: () => void }[];
@@ -129,6 +200,7 @@ export interface ManagedPluginSetup {
   ) => void;
   readonly onTransportStep?: (stepIndex: number, time: number, bpm: number) => void;
   readonly getTelemetry?: () => number;
+  readonly getStereoTelemetry?: () => FxStereoTelemetry;
   readonly onSilence?: (now: number) => void;
   readonly onRestore?: () => void;
   readonly onDispose?: () => void;
@@ -233,6 +305,7 @@ export function createManagedPlugin(
         }
       : undefined,
     getTelemetry: setup.getTelemetry,
+    getStereoTelemetry: setup.getStereoTelemetry,
     silence(now) {
       if (disposed) return;
       silenced = true;

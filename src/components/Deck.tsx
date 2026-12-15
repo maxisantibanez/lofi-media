@@ -9,13 +9,12 @@ import {
   type ScaleKeyMapping,
 } from '../engine/keyboardScale';
 import { melodyPhrase, melodyRange } from '../engine/melodyEngine';
-import { MELODY_INSTRUMENTS } from '../engine/melodyInstruments';
+import { InstrumentSelect } from './Library';
 import { resolveProgression } from '../engine/voiceLeading';
 import { useLabStore } from '../store/useLabStore';
 import type { PerformDeckMode } from '../types/fx';
 import {
   type Melody,
-  type MelodyInstrumentId,
 } from '../types/music';
 import { ChordEditor } from './ChordEditor';
 import { ChordGrid } from './ChordGrid';
@@ -184,9 +183,7 @@ function MelodyDeck({ children }: PropsWithChildren) {
     audioEngine.triggerLiveMelodyRelease(held.note);
   };
 
-  const activeInstrumentLabel =
-    MELODY_INSTRUMENTS.find((item) => item.id === melody.instrument)?.label ??
-    'Lo-Fi Bell';
+  const activeInstrumentLabel = useLabStore(s=>s.synths.melody.name);
 
   return (
     <>
@@ -230,21 +227,7 @@ function MelodyDeck({ children }: PropsWithChildren) {
               <div className="fields">
                 <label>
                   Instrument
-                  <select
-                    aria-label="Instrument"
-                    value={melody.instrument}
-                    onChange={(e) =>
-                      setMelody({
-                        instrument: e.target.value as MelodyInstrumentId,
-                      })
-                    }
-                  >
-                    {MELODY_INSTRUMENTS.map((inst) => (
-                      <option key={inst.id} value={inst.id}>
-                        {inst.label}
-                      </option>
-                    ))}
-                  </select>
+                  <InstrumentSelect track="melody" label="Instrument"/>
                 </label>
               </div>
               <div className="fields">

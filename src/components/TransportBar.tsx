@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { PRESETS } from '../data/presets';
+import { Library } from './Library';
 import { audioEngine } from '../engine/audioEngine';
 import { downloadMidiFile } from '../engine/midiExporter';
 import { resolveProgression } from '../engine/voiceLeading';
@@ -76,12 +77,11 @@ export const TransportBar: React.FC = () => {
 
   const handleShare = async () => {
     const state = useLabStore.getState();
-    const url = buildShareUrl(extractSerializableState(state));
-    window.history.replaceState(
-      {},
-      '',
-      `?p=${new URL(url).searchParams.get('p')}`,
-    );
+    let url:string;
+    try{
+      url=buildShareUrl(extractSerializableState(state));
+      window.history.replaceState({},'',url);
+    }catch{return notify('Use Export .hlab.json for this project.');}
     try {
       await navigator.clipboard.writeText(url);
     } catch {
@@ -100,7 +100,7 @@ export const TransportBar: React.FC = () => {
         textarea.remove();
       }
     }
-    notify('Link copied');
+    notify(url.includes('compact=1')?'Compact link copied. Export for full settings.':'Link copied');
   };
 
   const handleBpmPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -211,6 +211,7 @@ export const TransportBar: React.FC = () => {
         <i />
         VL {voiceLeading ? 'ON' : 'OFF'}
       </button>
+      <Library />
       <button className="key export" onClick={handleExportMidi}>
         <svg viewBox="0 0 20 20">
           <path d="M10 2v11m-5-5 5 5 5-5M2 13v5h16v-5" />

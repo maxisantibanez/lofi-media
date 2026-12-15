@@ -21,12 +21,30 @@ export type FxCategory = (typeof FX_CATEGORIES)[number];
 export type FxPluginType =
   | 'tape'
   | 'bitcrusher'
+  | 'vinyl-noise'
   | 'saturator'
-  | 'dj-filter'
   | 'sidechain'
+  | 'compressor'
+  | 'transient-shaper'
+  | 'dj-filter'
+  | 'eq'
+  | 'auto-filter'
   | 'tape-delay'
   | 'lofi-reverb'
-  | 'soft-clipper';
+  | 'juno-chorus'
+  | 'tremolo-autopan'
+  | 'phaser'
+  | 'soft-clipper'
+  | 'stereo-imager';
+
+export interface FxStereoTelemetry {
+  readonly l: number;
+  readonly r: number;
+  readonly correlation: number;
+  readonly width: number;
+  readonly samplesL: Float32Array | null;
+  readonly samplesR: Float32Array | null;
+}
 
 export type FxParamKind = 'knob' | 'select';
 

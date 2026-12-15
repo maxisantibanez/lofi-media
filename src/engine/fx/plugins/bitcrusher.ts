@@ -2,42 +2,12 @@ import * as Tone from 'tone';
 import {
   clamp,
   createManagedPlugin,
+  ensureWorkletLoaded,
   makeBitcrushCurve,
   rampParam,
   safeDisconnect,
 } from '../dspUtils';
 import type { FxDspNode } from '../types';
-
-const workletLoadsByContext = new WeakMap<
-  object,
-  Map<string, Promise<boolean>>
->();
-
-async function ensureWorkletLoaded(
-  rawContext: unknown,
-  url: string,
-): Promise<boolean> {
-  if (!rawContext || typeof rawContext !== 'object') return false;
-  const audioCtx = rawContext as {
-    audioWorklet?: { addModule?: (moduleUrl: string) => Promise<void> };
-  };
-  if (typeof audioCtx.audioWorklet?.addModule !== 'function') return false;
-
-  let byUrl = workletLoadsByContext.get(rawContext);
-  if (!byUrl) {
-    byUrl = new Map();
-    workletLoadsByContext.set(rawContext, byUrl);
-  }
-  let pending = byUrl.get(url);
-  if (!pending) {
-    pending = audioCtx.audioWorklet
-      .addModule(url)
-      .then(() => true)
-      .catch(() => false);
-    byUrl.set(url, pending);
-  }
-  return pending;
-}
 
 export function createBitcrusherPlugin(
   initialParams: Readonly<Record<string, number>>,
@@ -165,6 +135,8 @@ export function createBitcrusherPlugin(
       onDispose() {
         disposed = true;
         if (workletNode) {
+          workletNode.port.postMessage('dispose');
+          workletNode.port.close();
           safeDisconnect(workletNode);
           workletNode = null;
         }

@@ -1,5 +1,5 @@
 import type * as Tone from 'tone';
-import type { FxPluginType } from '../../types/fx';
+import type { FxPluginType, FxStereoTelemetry } from '../../types/fx';
 
 export interface FxDspNode {
   readonly type: FxPluginType;
@@ -10,6 +10,7 @@ export interface FxDspNode {
   setEnabled(enabled: boolean, immediate?: boolean): void;
   onTransportStep?(stepIndex: number, time: number, bpm: number): void;
   getTelemetry?(): number;
+  getStereoTelemetry?(): FxStereoTelemetry;
   silence(now: number): void;
   restore(): void;
   dispose(): void;

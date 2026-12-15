@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { chainPresets } from '../../data/fxPresets';
 import { FX_PLUGINS_BY_CATEGORY } from '../../engine/fx/fxRegistry';
 import { MAX_FX_PER_BUS, useLabStore } from '../../store/useLabStore';
 import { FX_BUS_IDS, type FxBusId } from '../../types/fx';
@@ -95,7 +96,26 @@ export const FxRackView: React.FC = () => {
           })}
         </div>
 
-        <span className="fx-route-readout">{BUS_META[selectedBus].route}</span>
+        <select
+          aria-label="Chain preset"
+          className="well chain-preset"
+          value=""
+          title="Replace the selected bus chain"
+          onChange={(e) =>
+            useLabStore
+              .getState()
+              .loadChain(selectedBus, Number(e.target.value))
+          }
+        >
+          <option value="" disabled>
+            Chain presets
+          </option>
+          {chainPresets.map(({ name }, index) => (
+            <option value={index} key={name}>
+              {name}
+            </option>
+          ))}
+        </select>
 
         <button
           type="button"
@@ -118,9 +138,7 @@ export const FxRackView: React.FC = () => {
           disabled={!canAddMore}
           onClick={() => setDrawerOpen((prev) => !prev)}
         >
-          {canAddMore
-            ? '+ ADD FX'
-            : `${MAX_FX_PER_BUS}/${MAX_FX_PER_BUS} FULL`}
+          {canAddMore ? '+ ADD FX' : `${MAX_FX_PER_BUS}/${MAX_FX_PER_BUS} FULL`}
         </button>
       </div>
 
@@ -178,10 +196,16 @@ export const FxRackView: React.FC = () => {
         </div>
       )}
 
-      <div className="fx-chain-stage well" role="region" aria-label="Signal chain">
+      <div
+        className="fx-chain-stage well"
+        role="region"
+        aria-label="Signal chain"
+      >
         {chain.length === 0 ? (
           <div className="fx-empty-chain">
-            <strong>{BUS_META[selectedBus].label} BUS — DIRECT DRY SIGNAL</strong>
+            <strong>
+              {BUS_META[selectedBus].label} BUS — DIRECT DRY SIGNAL
+            </strong>
             <p>
               No insert effects active on this bus. Click <b>+ ADD FX</b> to
               build a custom serial processing chain.

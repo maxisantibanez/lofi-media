@@ -4,6 +4,7 @@ import {
   type FxBusId,
   type FxInstance,
   type FxRackState,
+  type FxStereoTelemetry,
 } from '../../types/fx';
 import { safeDisconnect, setGainAt } from './dspUtils';
 import { createFxNode } from './fxRegistry';
@@ -14,6 +15,8 @@ interface BusChain {
   readonly output: Tone.Gain;
   readonly nodes: Map<string, FxDspNode>;
   order: string[];
+  previous?: readonly FxInstance[];
+  bpm?: number;
 }
 
 export class FxChainEngine {
@@ -54,6 +57,7 @@ export class FxChainEngine {
     if (this.disposed) return;
     const chain = this.chains.get(bus);
     if (!chain) return;
+    if (chain.previous === instances && chain.bpm === bpm) return;
 
     const toDispose: FxDspNode[] = [];
     const nextOrder: string[] = [];
@@ -82,7 +86,10 @@ export class FxChainEngine {
         isNew = true;
       } else {
         node = existing;
-        node.update(inst.params, bpm);
+        const previous = chain.previous?.find((item) => item.id === inst.id);
+        if (previous?.params !== inst.params || chain.bpm !== bpm)
+          node.update(inst.params, bpm);
+        if (previous?.enabled === inst.enabled) continue;
       }
 
       node.setEnabled(inst.enabled, isNew || this.silenced);
@@ -140,6 +147,8 @@ export class FxChainEngine {
       safeDisconnect(old.output);
       old.dispose();
     }
+    chain.previous = instances;
+    chain.bpm = bpm;
   }
 
   notifyTransportStep(stepIndex: number, time: number, bpm: number): void {
@@ -154,6 +163,11 @@ export class FxChainEngine {
   getTelemetry(bus: FxBusId, id: string): number {
     if (this.disposed) return 0;
     return this.chains.get(bus)?.nodes.get(id)?.getTelemetry?.() ?? 0;
+  }
+
+  getStereoTelemetry(bus: FxBusId, id: string): FxStereoTelemetry | null {
+    if (this.disposed) return null;
+    return this.chains.get(bus)?.nodes.get(id)?.getStereoTelemetry?.() ?? null;
   }
 
   silence(now = Tone.now()): void {

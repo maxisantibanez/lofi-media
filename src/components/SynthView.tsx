@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { SYNTH_PRESETS_BY_TRACK } from '../data/synthPresets';
+import { InstrumentSelect, Library } from './Library';
 import { audioEngine } from '../engine/audioEngine';
 import { useLabStore } from '../store/useLabStore';
 import type { SynthTrackId } from '../types/fx';
@@ -97,7 +97,6 @@ export const SynthView: React.FC = () => {
   const busFx = useLabStore((s) => s.fxRack[s.selectedSynthTrack]);
 
   const setSelectedSynthTrack = useLabStore((s) => s.setSelectedSynthTrack);
-  const loadSynthPreset = useLabStore((s) => s.loadSynthPreset);
   const resetSynthPatch = useLabStore((s) => s.resetSynthPatch);
   const updateSynthPatch = useLabStore((s) => s.updateSynthPatch);
   const addModRoute = useLabStore((s) => s.addModRoute);
@@ -109,7 +108,6 @@ export const SynthView: React.FC = () => {
   const [activeEnv, setActiveEnv] = useState<'env1' | 'env2'>('env1');
   const [activeLfo, setActiveLfo] = useState<'lfo1' | 'lfo2'>('lfo1');
 
-  const presets = SYNTH_PRESETS_BY_TRACK[track];
   const enabledFxCount = busFx.filter((f) => f.enabled).length;
 
   const updateOsc = (
@@ -293,18 +291,9 @@ export const SynthView: React.FC = () => {
 
         <label className="synth-preset-field">
           <span>Preset</span>
-          <select
-            aria-label="Synth preset"
-            value={patch.id}
-            onChange={(e) => loadSynthPreset(track, e.target.value)}
-          >
-            {presets.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
+          <InstrumentSelect track={track} label="Synth preset"/>
         </label>
+        <Library track={track}/>
 
         <button
           type="button"

@@ -1,4 +1,7 @@
+import { deflateSync, inflateSync } from 'fflate';
 import { create } from 'zustand';
+import { createChain } from '../data/fxPresets';
+import { readUserPatches } from './patchLibrary';
 import { DEFAULT_FX, DEFAULT_HUMANIZE, PRESETS } from '../data/presets';
 import {
   cloneSynthPatch,
@@ -87,13 +90,9 @@ export interface LabState extends SerializedLabState {
   removeFx: (bus: FxBusId, id: string) => void;
   toggleFx: (bus: FxBusId, id: string) => void;
   moveFx: (bus: FxBusId, id: string, direction: -1 | 1) => void;
-  updateFxParam: (
-    bus: FxBusId,
-    id: string,
-    key: string,
-    value: number,
-  ) => void;
+  updateFxParam: (bus: FxBusId, id: string, key: string, value: number) => void;
   resetFxRack: (bus?: FxBusId) => void;
+  loadChain: (bus: FxBusId, index: number) => void;
   loadSynthPreset: (track: SynthTrackId, presetId: string) => void;
   resetSynthPatch: (track: SynthTrackId) => void;
   updateSynthPatch: (
@@ -126,7 +125,11 @@ export interface LabState extends SerializedLabState {
   setKeyboardScaleMode: (mode: KeyboardScaleMode) => void;
   setKeyboardBaseOctave: (octave: number) => void;
   setKeyboardRecordEnabled: (enabled: boolean) => void;
-  setLiveKeyActive: (code: string, active: boolean, info?: LiveNoteInfo) => void;
+  setLiveKeyActive: (
+    code: string,
+    active: boolean,
+    info?: LiveNoteInfo,
+  ) => void;
   clearLiveKeys: () => void;
   clearMelodyPhrases: () => void;
   recordLiveMelodyStep: (midi: number) => void;
@@ -162,7 +165,10 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
-function getMacroTargetFromPatch(patch: SynthPatch, target: MacroTarget): number {
+function getMacroTargetFromPatch(
+  patch: SynthPatch,
+  target: MacroTarget,
+): number {
   switch (target) {
     case 'cutoffHz':
       return patch.filter.cutoffHz;
@@ -208,7 +214,10 @@ function applyMacroTargetToPatch(
     case 'cutoffHz':
       return {
         ...patch,
-        filter: { ...patch.filter, cutoffHz: Math.round(clamp(rawVal, 40, 18000)) },
+        filter: {
+          ...patch.filter,
+          cutoffHz: Math.round(clamp(rawVal, 40, 18000)),
+        },
       };
     case 'resonance':
       return {
@@ -530,7 +539,11 @@ function readSynthState(
   };
 }
 
-function readGroove(data: Record<string, unknown>, slots: ChordSlot[], fx: FxParams) {
+function readGroove(
+  data: Record<string, unknown>,
+  slots: ChordSlot[],
+  fx: FxParams,
+) {
   const m = data.melody ?? defaultMelody;
   const d = data.drums ?? defaultDrums;
   const levels = data.mix ?? defaultMix;
@@ -602,7 +615,8 @@ function readGroove(data: Record<string, unknown>, slots: ChordSlot[], fx: FxPar
     )
       return null;
     if (level.pan !== undefined && typeof level.pan !== 'number') return null;
-    if (level.solo !== undefined && typeof level.solo !== 'boolean') return null;
+    if (level.solo !== undefined && typeof level.solo !== 'boolean')
+      return null;
     mix[track] = {
       volume: clamp(level.volume, 0, 1),
       muted: level.muted,
@@ -640,9 +654,20 @@ export function deserializeLabState(
 ): SerializedLabState | null {
   try {
     if (!encoded || encoded.length > 65536) return null;
-    const bytes = fromBase64Url(encoded);
+    const bytes = encoded.startsWith('z.')
+      ? inflateSync(fromBase64Url(encoded.slice(2)), {
+          out: new Uint8Array(131072),
+        })
+      : fromBase64Url(encoded);
     const json = new TextDecoder().decode(bytes);
-    const parsed: unknown = JSON.parse(json);
+    return readLabState(JSON.parse(json));
+  } catch {
+    return null;
+  }
+}
+
+export function readLabState(parsed: unknown): SerializedLabState | null {
+  try {
     if (!isRecord(parsed)) return null;
 
     if (
@@ -683,6 +708,7 @@ export function deserializeLabState(
       });
     }
 
+    if (new Set(slots.map((s) => s.id)).size !== slots.length) return null;
     const h = parsed.humanize;
     const fx = parsed.fx;
     if (
@@ -732,19 +758,32 @@ export function deserializeLabState(
   }
 }
 
+export const SHARE_LIMIT = 7500;
 export function buildShareUrl(
   state: SerializedLabState,
   baseUrl?: string,
 ): string {
-  const encoded = serializeLabState(state);
+  const snapshot = extractSerializableState(state);
   const originAndPath =
     baseUrl ??
     (typeof window !== 'undefined'
       ? `${window.location.origin}${window.location.pathname}`
       : 'http://localhost/');
   const url = new URL(originAndPath);
-  url.searchParams.set('p', encoded);
-  return url.toString();
+  const { synths, fxRack, ...essential } = snapshot;
+  const { melody, ...progression } = essential;
+  for (const data of [
+    snapshot,
+    essential,
+    { ...progression, melody: { ...melody, phrases: {}, lockedSlots: [] } },
+  ]) {
+    const bytes = new TextEncoder().encode(JSON.stringify(data));
+    if (bytes.length > 131072) continue;
+    url.searchParams.set('p', 'z.' + toBase64Url(deflateSync(bytes)));
+    if (url.href.length <= SHARE_LIMIT) return url.href;
+    url.searchParams.set('compact', '1');
+  }
+  throw new Error('Project too large for a link. Export .hlab.json instead.');
 }
 
 const initialPreset = PRESETS[0];
@@ -797,8 +836,7 @@ export const useLabStore = create<LabState>((set) => ({
               patch.volume !== undefined
                 ? clamp(patch.volume, 0, 1)
                 : prev.volume,
-            pan:
-              patch.pan !== undefined ? clamp(patch.pan, -1, 1) : prev.pan,
+            pan: patch.pan !== undefined ? clamp(patch.pan, -1, 1) : prev.pan,
           },
         },
       };
@@ -818,8 +856,7 @@ export const useLabStore = create<LabState>((set) => ({
   setPerformDeckMode: (performDeckMode) => set({ performDeckMode }),
   setSelectedFxBus: (selectedFxBus) => set({ selectedFxBus }),
   setSelectedSynthTrack: (selectedSynthTrack) => set({ selectedSynthTrack }),
-  openBusFxRack: (selectedFxBus) =>
-    set({ selectedFxBus, activeView: 'fx' }),
+  openBusFxRack: (selectedFxBus) => set({ selectedFxBus, activeView: 'fx' }),
   openSynthEditor: (selectedSynthTrack) =>
     set({ selectedSynthTrack, activeView: 'synth' }),
   addFx: (bus, type) =>
@@ -935,9 +972,29 @@ export const useLabStore = create<LabState>((set) => ({
         },
       };
     }),
+  loadChain: (bus, index) =>
+    set((s) => {
+      const inserts = createChain(bus, index);
+      const tape = inserts.find((i) => i.type === 'tape');
+      const verb = inserts.find((i) => i.type === 'lofi-reverb');
+      return {
+        fxRack: { ...s.fxRack, [bus]: inserts },
+        fx:
+          bus !== 'master'
+            ? s.fx
+            : {
+                ...s.fx,
+                lpfCutoffHz: tape?.params.tone ?? s.fx.lpfCutoffHz,
+                tapeWobble: tape?.params.wow ?? s.fx.tapeWobble,
+                reverbWet: verb?.params.mix ?? s.fx.reverbWet,
+              },
+      };
+    }),
   loadSynthPreset: (track, presetId) =>
     set((s) => {
-      const nextPatch = getSynthPreset(track, presetId);
+      const nextPatch =
+        readUserPatches(track).find((p) => p.id === presetId) ??
+        getSynthPreset(track, presetId);
       const nextMelody =
         track === 'melody' && isMelodyInstrumentId(nextPatch.id)
           ? { ...s.melody, instrument: nextPatch.id }
@@ -956,7 +1013,9 @@ export const useLabStore = create<LabState>((set) => ({
       return {
         synths: {
           ...s.synths,
-          [track]: getSynthPreset(track, currentId),
+          [track]:
+            readUserPatches(track).find((p) => p.id === currentId) ??
+            getSynthPreset(track, currentId),
         },
       };
     }),
@@ -1075,8 +1134,7 @@ export const useLabStore = create<LabState>((set) => ({
 
       if (patch.value !== undefined) {
         for (const binding of updatedMacro.bindings) {
-          const mapped =
-            binding.min + (binding.max - binding.min) * nextValue;
+          const mapped = binding.min + (binding.max - binding.min) * nextValue;
           nextPatch = applyMacroTargetToPatch(
             nextPatch,
             binding.target,
@@ -1138,8 +1196,7 @@ export const useLabStore = create<LabState>((set) => ({
 
       const currentPhrase = melodyPhrase(chord, s.key, s.melody);
       const rawStep = s.playhead.melody;
-      const step =
-        rawStep >= 0 && rawStep < currentPhrase.length ? rawStep : 0;
+      const step = rawStep >= 0 && rawStep < currentPhrase.length ? rawStep : 0;
       const nextPhrase = currentPhrase.slice();
       nextPhrase[step] = midi;
 

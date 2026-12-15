@@ -1,6 +1,6 @@
 import * as Tone from 'tone';
 import { useLabStore } from '../store/useLabStore';
-import type { FxBusId, SynthTrackId } from '../types/fx';
+import type { FxBusId, FxStereoTelemetry, SynthTrackId } from '../types/fx';
 import {
   channels,
   tracks,
@@ -158,6 +158,10 @@ class AudioEngine {
   }
 
   private async initializeInternal(): Promise<void> {
+    // Avoid polyfill graph traversal across every parallel wet/dry path on long racks.
+    if (typeof AudioContext !== 'undefined' && !(Tone.getContext().rawContext instanceof AudioContext)) {
+      Tone.setContext(new AudioContext({latencyHint:'interactive'}),true);
+    }
     await Tone.start();
 
     const { bpm, fxRack, synths } = useLabStore.getState();
@@ -615,6 +619,11 @@ class AudioEngine {
   getFxTelemetry(bus: FxBusId, id: string): number {
     if (!this.initialized) return 0;
     return this.fxEngine?.getTelemetry(bus, id) ?? 0;
+  }
+
+  getFxStereoTelemetry(bus: FxBusId, id: string): FxStereoTelemetry | null {
+    if (!this.initialized) return null;
+    return this.fxEngine?.getStereoTelemetry(bus, id) ?? null;
   }
 
   getSynthVoiceCount(track: SynthTrackId): number {

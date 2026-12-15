@@ -1,0 +1,103 @@
+dialog.library {
+  position: fixed;
+  margin: auto;
+  width: min(660px, 94vw);
+  max-height: 90dvh;
+  padding: 20px;
+  color: var(--paper);
+  box-shadow:
+    var(--ridge),
+    0 24px 70px #000d;
+}
+.library::backdrop {
+  background: #030508b8;
+}
+.library-name {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 18px 0;
+  color: var(--ink);
+}
+.library input {
+  min-width: 0;
+  flex: 1;
+  padding: 10px;
+  color: var(--led);
+}
+.slots {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.slots .well {
+  padding: 12px 10px;
+  text-align: left;
+}
+.slots strong {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: 600 14px Space;
+}
+.slots em {
+  float: left;
+  margin-right: 8px;
+}
+.slots small {
+  margin-top: 5px;
+  font-size: 9px;
+}
+.slots [aria-pressed='true'] {
+  outline: 1px solid var(--led);
+  background: #41291f;
+}
+.library p {
+  margin: 14px 0;
+  color: var(--ink);
+  font-size: 11px;
+}
+.library-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.library-actions .key {
+  height: 35px;
+  flex: auto;
+}
+.library-actions .key:first-child {
+  background: linear-gradient(#ffac66, #ff7d33);
+  color: #23170e;
+}
+.library [role='status']:not(:empty) {
+  margin-top: 12px;
+  color: var(--led);
+}
+.synth-preset-field select {
+  max-width: 165px;
+}
+@media (max-width: 1200px) {
+  .console > header .save-load {
+    grid-column: 1/-1;
+    height: 31px;
+  }
+}
+@media (max-width: 680px) {
+  dialog.library {
+    padding: 12px;
+  }
+  .slots {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .slots .well {
+    padding: 8px;
+  }
+  .slots small {
+    letter-spacing: 0;
+  }
+  .library-name {
+    margin: 10px 0;
+  }
+}

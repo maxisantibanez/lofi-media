@@ -5,6 +5,7 @@ import { clamp } from '../../engine/fx/dspUtils';
 import { useLabStore } from '../../store/useLabStore';
 import type { FxBusId, FxInstance, FxParamDef } from '../../types/fx';
 import { KnobControl } from '../KnobControl';
+import { StudioFace } from './StudioFace';
 
 interface FxPluginModuleProps {
   readonly bus: FxBusId;
@@ -85,6 +86,8 @@ const PluginHardwareFace: React.FC<{
 }> = ({ bus, instance, isPlaying }) => {
   const { params, enabled, type } = instance;
   switch (type) {
+    default:
+      return <StudioFace bus={bus} instance={instance} />;
     case 'tape': {
       const spinning = isPlaying && enabled;
       const tone = params.tone ?? 2800;
@@ -99,7 +102,10 @@ const PluginHardwareFace: React.FC<{
           <div className="tape-window-center">
             <span>TYPE II · CrO2</span>
             <small>
-              {tone >= 1000 ? `${(tone / 1000).toFixed(1)}k` : `${Math.round(tone)}Hz`} · SAT {Math.round(sat * 100)}%
+              {tone >= 1000
+                ? `${(tone / 1000).toFixed(1)}k`
+                : `${Math.round(tone)}Hz`}{' '}
+              · SAT {Math.round(sat * 100)}%
             </small>
           </div>
           <div className="tape-spool" />
@@ -116,7 +122,8 @@ const PluginHardwareFace: React.FC<{
           <div className="crush-oled">
             <span>DAC-12 BIT DECIMATOR</span>
             <strong>
-              {bits % 1 === 0 ? bits.toFixed(0) : bits.toFixed(1)}-BIT / {rateKhz} kHz
+              {bits % 1 === 0 ? bits.toFixed(0) : bits.toFixed(1)}-BIT /{' '}
+              {rateKhz} kHz
             </strong>
           </div>
         </div>
@@ -145,7 +152,11 @@ const PluginHardwareFace: React.FC<{
     case 'dj-filter': {
       const cutoff = params.cutoff ?? 0;
       const modeTag =
-        Math.abs(cutoff) < 0.02 ? 'BYPASS CENTER' : cutoff < 0 ? 'LOWPASS' : 'HIGHPASS';
+        Math.abs(cutoff) < 0.02
+          ? 'BYPASS CENTER'
+          : cutoff < 0
+            ? 'LOWPASS'
+            : 'HIGHPASS';
       return (
         <div className="fx-visual fx-visual-dj" aria-hidden="true">
           <span className={cutoff < -0.02 ? 'dj-band active-lp' : 'dj-band'}>
@@ -180,16 +191,15 @@ const PluginHardwareFace: React.FC<{
                 Math.pow(1 - t, 1.3 / normDecay) * (0.55 + normDamp * 0.45),
               );
               return (
-                <i
-                  key={idx}
-                  style={{ height: `${Math.round(h * 100)}%` }}
-                />
+                <i key={idx} style={{ height: `${Math.round(h * 100)}%` }} />
               );
             })}
           </div>
           <span className="verb-readout">
             TAIL {decay.toFixed(1)}s · DAMP{' '}
-            {damp >= 1000 ? `${(damp / 1000).toFixed(1)}k` : `${Math.round(damp)}Hz`}
+            {damp >= 1000
+              ? `${(damp / 1000).toFixed(1)}k`
+              : `${Math.round(damp)}Hz`}
           </span>
         </div>
       );
@@ -208,7 +218,8 @@ const PluginHardwareFace: React.FC<{
         const x = 4 + xNorm * (w - 8);
         const k = 1 + drive * 4;
         const knee = 0.65 + softness * 2.2;
-        const yNorm = Math.tanh((xNorm * k) / knee) / (Math.tanh(k / knee) || 1);
+        const yNorm =
+          Math.tanh((xNorm * k) / knee) / (Math.tanh(k / knee) || 1);
         const y = h - 5 - yNorm * (h - 5 - ceilY);
         pathPts.push(`${i === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`);
       }
@@ -255,7 +266,12 @@ export const FxPluginModule: React.FC<FxPluginModuleProps> = ({
 
   const meta = FX_PLUGINS[instance.type];
   const selectParams = meta.params.filter((p) => p.kind === 'select');
-  const knobParams = meta.params.filter((p) => p.kind !== 'select');
+  const knobParams = meta.params.filter((p) => {
+    if (p.kind === 'select') return false;
+    if (instance.type === 'eq')
+      return instance.params.mode ? p.key === 'tilt' : p.key !== 'tilt';
+    return true;
+  });
 
   const knobSize = (def: FxParamDef): number => {
     if (def.large) return 108;
@@ -323,11 +339,7 @@ export const FxPluginModule: React.FC<FxPluginModuleProps> = ({
         </div>
       </header>
 
-      <PluginHardwareFace
-        bus={bus}
-        instance={instance}
-        isPlaying={isPlaying}
-      />
+      <PluginHardwareFace bus={bus} instance={instance} isPlaying={isPlaying} />
 
       {selectParams.map((sel) => (
         <div key={sel.key} className="fx-select-row">
@@ -363,9 +375,8 @@ export const FxPluginModule: React.FC<FxPluginModuleProps> = ({
         {knobParams.map((def) => {
           const val = instance.params[def.key] ?? def.defaultValue;
           const timeLocked =
-            instance.type === 'tape-delay' &&
-            def.key === 'time' &&
-            Math.round(instance.params.sync ?? 2) > 0;
+            (def.key === 'time' || def.key === 'rate') &&
+            instance.params.sync > 0;
           return (
             <div
               key={def.key}

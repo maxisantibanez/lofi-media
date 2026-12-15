@@ -20,11 +20,13 @@ class LoFiBitcrusherProcessor extends AudioWorkletProcessor {
 
   constructor() {
     super();
+    this.port.onmessage = ({ data }) => { if (data === 'dispose') this.disposed = true; };
     this._phases = [];
     this._held = [];
   }
 
   process(inputs, outputs, parameters) {
+    if (this.disposed) return false;
     const input = inputs[0];
     const output = outputs[0];
     if (!output) return true;
@@ -40,7 +42,7 @@ class LoFiBitcrusherProcessor extends AudioWorkletProcessor {
 
     for (let ch = 0; ch < output.length; ch++) {
       const outCh = output[ch];
-      const inCh = input && input[ch] ? input[ch] : null;
+      const inCh = input?.[ch] ?? input?.[0];
       if (this._phases[ch] === undefined) {
         this._phases[ch] = 0;
         this._held[ch] = 0;
