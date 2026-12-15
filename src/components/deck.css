@@ -17,8 +17,8 @@
 .module .key[aria-pressed='true'],
 .mixer .key[aria-pressed='true'] {
   color: var(--led);
-  border-color: #c3753c;
-  background: linear-gradient(#482d20, #2b211d);
+  border-color: var(--selected-edge);
+  background: var(--selected);
   box-shadow: var(--groove);
 }
 .module {
@@ -114,8 +114,8 @@
   border-left-color: #898989;
 }
 .lane button[aria-pressed='true'] {
-  background: linear-gradient(#ffb267, #ed732e);
-  border-color: #d68649;
+  background: var(--action);
+  border-color: var(--selected-edge);
 }
 .lane:nth-child(n + 4) button[aria-pressed='true'] {
   background: linear-gradient(#91eddf, #459e92);
@@ -245,15 +245,15 @@
     inset 0 1px 2px #0006;
 }
 .bank-btn[data-playing='true'] i {
-  background: #ffad63;
-  box-shadow: 0 0 8px #ff802f;
+  background: var(--led);
+  box-shadow: 0 0 8px var(--led);
 }
 .bank-btn[aria-pressed='true'],
 .follow-btn[aria-pressed='true'],
 .phrase-bank .key[aria-pressed='true'] {
   color: var(--led);
-  border-color: #c3753c;
-  background: linear-gradient(#482d20, #2b211d);
+  border-color: var(--selected-edge);
+  background: var(--selected);
   box-shadow: var(--groove);
 }
 .phrase-bank .key {
@@ -301,8 +301,8 @@
     inset 0 1px 2px #0006;
 }
 .kb-toggle[aria-pressed='true'] i {
-  background: #ffad63;
-  box-shadow: 0 0 8px #ff802f;
+  background: var(--led);
+  box-shadow: 0 0 8px var(--led);
 }
 .rec-btn[aria-pressed='true'] {
   color: #ff6e5a !important;
@@ -392,8 +392,8 @@
   border-color: #4b4f58;
 }
 .mini-key[data-root='true'] {
-  border-color: #7b4929;
-  background: linear-gradient(165deg, #523828, #35251c);
+  border-color: var(--selected-edge);
+  background: var(--selected);
 }
 .mini-key[data-root='true'] strong {
   color: var(--led);
@@ -402,8 +402,8 @@
 .mini-key:active {
   transform: translateY(1.5px);
   border-color: var(--led);
-  background: linear-gradient(160deg, #ff9d52, #d46224);
-  box-shadow: 0 0 14px #ff802055, inset 0 1px #ffdcb8;
+  background: var(--action);
+  box-shadow: 0 0 14px var(--glow), inset 0 1px #b8ffed;
   color: #1b0f06;
 }
 .mini-key[data-active='true'] kbd,

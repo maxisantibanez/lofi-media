@@ -52,11 +52,11 @@
 
 .fx-add-btn {
   color: #1d1208 !important;
-  background: linear-gradient(#ffac66, #eb7633) !important;
+  background: var(--action) !important;
   border-color: #21140b !important;
   box-shadow:
     var(--ridge),
-    inset 0 1px #ffe0b8 !important;
+    inset 0 1px #b8ffed !important;
 }
 
 /* Categorized Add FX Drawer */

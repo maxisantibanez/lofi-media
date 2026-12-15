@@ -102,7 +102,7 @@ export function canvasDisplay(canvas: HTMLCanvasElement, signal: Signal) {
       const { width, height } = canvas;
       const { positions, mode, warmth, brightness } = signal;
       ctx.clearRect(0, 0, width, height);
-      ctx.strokeStyle = `hsl(${12 + warmth * 18} 100% 65%)`;
+      ctx.strokeStyle = `hsl(${176 - warmth * 18} 88% 65%)`;
       ctx.globalCompositeOperation = 'lighter';
       ctx.lineWidth =
         Math.min(window.devicePixelRatio, 2) * (mode === 2 ? 1.7 : 1);

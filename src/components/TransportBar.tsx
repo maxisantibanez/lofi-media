@@ -137,7 +137,7 @@ export const TransportBar: React.FC = () => {
           />
         </svg>
         <span>
-          Harmonic Lab<small>MK-I &nbsp; / &nbsp; LO-FI &amp; JAZZ</small>
+          lofi media<small>MK-I &nbsp; / &nbsp; LO-FI &amp; JAZZ</small>
         </span>
       </h1>
       <button

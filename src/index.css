@@ -13,7 +13,12 @@
 }
 :root {
   color-scheme: dark;
-  --led: #ff9048;
+  --led: #53f4bf;
+  --action: linear-gradient(#89ffda, #25dba5);
+  --action-ink: #06251e;
+  --selected: linear-gradient(#19483d, #112e29);
+  --selected-edge: #329f82;
+  --glow: #36f6b94d;
   --paper: #f5f2e9;
   --ink: #b2b6bc;
   --groove: inset 0 2px 5px #000a, 0 1px 1px #ffffff30;
@@ -27,7 +32,7 @@
   scrollbar-color: #57595b #191a1b;
 }
 ::selection {
-  background: #b34c1e;
+  background: #146650;
   color: white;
 }
 body {
@@ -186,12 +191,12 @@ select:focus-visible,
   transform: translateY(2px);
 }
 .play {
-  background: linear-gradient(#ffac66, #ff7d33);
-  color: #241508;
+  background: var(--action);
+  color: var(--action-ink);
   box-shadow:
     var(--ridge),
-    inset 0 2px 1px #ffda94,
-    0 0 16px #ff802520;
+    inset 0 2px 1px #c5ffeb,
+    0 0 16px #36f6b920;
   width: 98px;
   font-size: 13px;
 }
@@ -307,10 +312,10 @@ output:not(:empty) {
 .readout i,
 .pad[data-selected='true'] i,
 .pad[data-active='true'] i {
-  background: #ffad63;
+  background: var(--led);
   box-shadow:
-    0 0 8px #ff802f,
-    0 0 2px #ffa044;
+    0 0 8px var(--led),
+    0 0 2px #acffe3;
 }
 .scope {
   position: relative;
@@ -325,7 +330,7 @@ output:not(:empty) {
   border-radius: 13px;
   background:
     linear-gradient(150deg, #fff1, transparent 30%),
-    radial-gradient(ellipse at center, #291609, transparent 72%), #090a0b;
+    radial-gradient(ellipse at center, #082a22, transparent 72%), #080d0e;
 }
 .scope:before,
 .scope:after,
@@ -337,8 +342,8 @@ output:not(:empty) {
 }
 .scope:before {
   background:
-    linear-gradient(#ffd6ad11 1px, transparent 1px),
-    linear-gradient(90deg, #ffd6ad11 1px, transparent 1px);
+    linear-gradient(#adffdf11 1px, transparent 1px),
+    linear-gradient(90deg, #adffdf11 1px, transparent 1px);
   background-position: center;
   background-size: 8.333% 16.667%;
   mask-image: linear-gradient(transparent, black 22% 78%, transparent);
@@ -348,7 +353,7 @@ output:not(:empty) {
   height: 4px;
   background: repeating-linear-gradient(
     90deg,
-    #ffd09852 0 1px,
+    #98ffdc52 0 1px,
     transparent 1px 2%
   );
 }
@@ -380,7 +385,7 @@ output:not(:empty) {
 .modes button[aria-pressed='true'] {
   color: var(--led);
   border-color: currentColor;
-  text-shadow: 0 0 10px #ff822650;
+  text-shadow: 0 0 10px var(--glow);
 }
 .readout {
   top: auto;
@@ -480,7 +485,7 @@ em {
   width: 100%;
   font: 600 25px Space;
   color: var(--led);
-  text-shadow: 0 0 12px #ff823245;
+  text-shadow: 0 0 12px var(--glow);
   caret-color: var(--led);
 }
 .symbol input:focus-visible {
@@ -550,8 +555,8 @@ em {
 }
 .steps button[aria-pressed='true'] {
   color: var(--led);
-  background: #32241b;
-  border-color: #db7937;
+  background: var(--selected);
+  border-color: var(--selected-edge);
   box-shadow: var(--groove);
 }
 .pads .rail {
@@ -638,19 +643,19 @@ em {
   color: var(--led);
 }
 .pad[data-selected='true'] {
-  background: linear-gradient(160deg, #714327, #462c20);
+  background: linear-gradient(160deg, #226656, #123b33);
   box-shadow:
-    inset 0 1px 6px #ffb36575,
+    inset 0 1px 6px #65ffcd75,
     0 0 0 1.5px var(--led),
-    0 5px #843d1d,
+    0 5px #126451,
     0 6px 1px 2px #090909,
-    0 7px 15px #ff802033;
+    0 7px 15px var(--glow);
 }
 .pad[data-selected='true'] .face {
-  color: #ffd6b2;
+  color: #c2fbe8;
 }
 .pad[data-selected='true'] strong {
-  color: #ffac67;
+  color: #87ffda;
 }
 .pad[data-muted='true'] .face {
   opacity: 0.47;
@@ -659,15 +664,15 @@ em {
   animation: pulse 0.4s ease-out;
 }
 .pad[data-active='true'] {
-  outline: 2px solid #ffb766;
+  outline: 2px solid #abffe1;
 }
 .pad[data-active='true'] strong {
-  text-shadow: 0 0 13px #ff913aaa;
-  color: #ffcb96;
+  text-shadow: 0 0 13px var(--led);
+  color: #cbfff1;
 }
 @keyframes pulse {
   from {
-    box-shadow: 0 0 20px 8px #ff802f;
+    box-shadow: 0 0 20px 8px var(--led);
     background: white;
   }
 }
@@ -1035,8 +1040,8 @@ kbd {
 
 .view-tab[aria-pressed='true'] {
   color: var(--led);
-  border-color: #c3753c;
-  background: linear-gradient(#482d20, #2b211d);
+  border-color: var(--selected-edge);
+  background: var(--selected);
   box-shadow: var(--groove);
 }
 
@@ -1128,7 +1133,7 @@ kbd {
   padding: 1px 4px;
   border-radius: 3px;
   background: #141518;
-  color: #ffb273;
+  color: var(--led);
   border: 1px solid #593b24;
   pointer-events: none;
 }

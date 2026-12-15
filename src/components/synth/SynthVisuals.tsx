@@ -25,7 +25,7 @@ export const OscWaveDisplay: React.FC<{
   warpMode,
   warpAmount,
   enabled,
-  accent = '#ff9048',
+  accent = 'var(--led)',
 }) => {
   const path = useMemo(() => {
     const samples = sampleWavetableWaveform(
@@ -125,7 +125,7 @@ export const FilterCurveDisplay: React.FC<{
 export const AdsrCurveDisplay: React.FC<{
   readonly env: AdsrEnvelope;
   readonly accent?: string;
-}> = ({ env, accent = '#ff9048' }) => {
+}> = ({ env, accent = 'var(--led)' }) => {
   const { aX, dX, susY, rX } = useMemo(() => {
     const aNorm = Math.min(0.32, 0.04 + (env.attackSec / 4) * 0.28);
     const dNorm = Math.min(0.32, 0.05 + (env.decaySec / 6) * 0.27);

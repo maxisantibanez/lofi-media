@@ -257,7 +257,7 @@
 
 .fader-fill {
   width: 100%;
-  background: linear-gradient(to top, #ff7e31, #ffc17a);
+  background: linear-gradient(to top, #20bd91, var(--led));
 }
 
 .fader-track.accent-cyan .fader-fill {
@@ -284,8 +284,8 @@
 .fader-cap span {
   width: 24px;
   height: 2px;
-  background: #ffb273;
-  box-shadow: 0 0 6px #ff9048;
+  background: var(--led);
+  box-shadow: 0 0 6px var(--led);
 }
 
 .fader-track.accent-cyan .fader-cap span {

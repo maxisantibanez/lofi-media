@@ -106,7 +106,7 @@
 .roll-rule strong,
 .roll-rule button {
   font: 600 10px Jet;
-  color: #ffad72;
+  color: var(--led);
   text-align: left;
   padding: 0 6px;
   border-right: 1px solid #717478;
@@ -175,8 +175,8 @@
 .roll-head {
   position: absolute;
   width: 2px;
-  background: #ff994f;
-  box-shadow: 0 0 6px #ff9148;
+  background: #b4ffe1;
+  box-shadow: 0 0 6px var(--led);
   bottom: 0;
   pointer-events: none;
 }
@@ -185,8 +185,8 @@
 }
 .rail .key.generate,
 .generator .generate {
-  background: linear-gradient(#ffb566, #f5833a);
-  color: #261609;
+  background: var(--action);
+  color: var(--action-ink);
   border-color: #161717;
 }
 .generator {

@@ -286,7 +286,7 @@ export const SynthView: React.FC<{ track: SynthTrackId }> = ({ track }) => {
 
       {/* Upper Row: OSC A | OSC B | SUB+NOISE+DRIFT | FILTER */}
       <div className="synth-top-grid">
-        {renderOscCard('oscA', 'OSC A', '#ff9048')}
+        {renderOscCard('oscA', 'OSC A', 'var(--led)')}
         {renderOscCard('oscB', 'OSC B', '#84dfcf')}
 
         {/* SUB / NOISE / DRIFT */}
@@ -616,7 +616,7 @@ export const SynthView: React.FC<{ track: SynthTrackId }> = ({ track }) => {
             <div className="synth-sub-row">
               <AdsrCurveDisplay
                 env={envObj}
-                accent={activeEnv === 'env1' ? '#ff9048' : '#84dfcf'}
+                accent={activeEnv === 'env1' ? 'var(--led)' : '#84dfcf'}
               />
               <div className="synth-knobs-4">
                 <KnobControl

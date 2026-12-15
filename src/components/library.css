@@ -51,7 +51,7 @@ dialog.library {
 }
 .slots [aria-pressed='true'] {
   outline: 1px solid var(--led);
-  background: #41291f;
+  background: var(--selected);
 }
 .library p {
   margin: 14px 0;
@@ -68,8 +68,8 @@ dialog.library {
   flex: auto;
 }
 .library-actions .key:first-child {
-  background: linear-gradient(#ffac66, #ff7d33);
-  color: #23170e;
+  background: var(--action);
+  color: var(--action-ink);
 }
 .library [role='status']:not(:empty) {
   margin-top: 12px;

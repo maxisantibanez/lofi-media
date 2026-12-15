@@ -57,8 +57,8 @@ export function display3d(
       void main() {
         float noise = fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.00583))+time));
         float light = smoothstep(-.62,.65,point.z + point.y*.32);
-        vec3 copper = vec3(1.,.16+.22*warmth,.046);
-        vec3 color = mix(copper,vec3(1.,.78,.42),light*light);
+        vec3 aqua = vec3(.025,.68+.24*warmth,.74-.24*warmth);
+        vec3 color = mix(aqua,vec3(.64,1.,.86),light*light);
         float alpha = mix(.28,.83,light) * intensity + scope;
         gl_FragColor = vec4(color,clamp(alpha+(noise-.5)*grain*.48,0.,1.));
       }`,

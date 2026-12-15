@@ -42,10 +42,10 @@
 }
 
 .synth-audition-btn {
-  color: #211207 !important;
-  background: linear-gradient(#ffac66, #eb7633) !important;
-  border-color: #21140b !important;
-  box-shadow: var(--ridge), inset 0 1px #ffe0b8 !important;
+  color: var(--action-ink) !important;
+  background: var(--action) !important;
+  border-color: var(--action-ink) !important;
+  box-shadow: var(--ridge), inset 0 1px #b8ffed !important;
 }
 
 .synth-toolbar .key {
@@ -124,7 +124,7 @@
 
 .synth-power[aria-pressed='true'] {
   color: var(--led);
-  border-color: #6b4e38;
+  border-color: var(--selected-edge);
 }
 
 .synth-power[aria-pressed='true'] i {
@@ -261,8 +261,8 @@
 
 .synth-pill[aria-pressed='true'] {
   color: var(--led);
-  border-color: #9e6a45;
-  background: linear-gradient(#422b1f, #271e1a);
+  border-color: var(--selected-edge);
+  background: var(--selected);
   box-shadow: var(--groove);
 }
 

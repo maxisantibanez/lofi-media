@@ -80,7 +80,7 @@ export function downloadMidiFile(
   chords: readonly ResolvedChord[],
   bpm: number,
   humanize: HumanizeParams,
-  filename = 'harmonic-lab.mid',
+  filename = 'lofi-media.mid',
   groove?: Groove,
 ): void {
   const bytes = exportMidiBytes(chords, bpm, humanize, groove);
