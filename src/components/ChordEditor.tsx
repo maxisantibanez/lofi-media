@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import { audioEngine } from '../engine/audioEngine';
 import { resolveProgression } from '../engine/voiceLeading';
-import { MIN_SLOTS, useLabStore } from '../store/useLabStore';
+import { MAX_SLOTS, MIN_SLOTS, useLabStore } from '../store/useLabStore';
 
 const ROOTS = [
   'C',
@@ -71,6 +71,7 @@ export const ChordEditor: React.FC = () => {
   const selectedSlotId = useLabStore((s) => s.selectedSlotId);
   const updateSlot = useLabStore((s) => s.updateSlot);
   const removeSlot = useLabStore((s) => s.removeSlot);
+  const duplicatePad = useLabStore((s) => s.duplicatePad);
   const toggleMuteSlot = useLabStore((s) => s.toggleMuteSlot);
 
   const selectedIndex = slots.findIndex((s) => s.id === selectedSlotId);
@@ -90,6 +91,7 @@ export const ChordEditor: React.FC = () => {
   if (!slot) return null;
 
   const canRemove = slots.length > MIN_SLOTS;
+  const canDuplicate = slots.length < MAX_SLOTS;
 
   const setRoot = (nextRoot: string) => {
     updateSlot(slot.id, {
@@ -129,6 +131,15 @@ export const ChordEditor: React.FC = () => {
           onClick={() => toggleMuteSlot(slot.id)}
         >
           {slot.muted ? 'Unmute' : 'Mute'}
+        </button>
+        <button
+          type="button"
+          className="key"
+          disabled={!canDuplicate}
+          onClick={() => duplicatePad(slot.id)}
+          title="Duplicate this pad"
+        >
+          Dup
         </button>
         <button
           type="button"

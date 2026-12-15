@@ -2,6 +2,14 @@ import * as Tone from 'tone';
 import { useLabStore } from '../store/useLabStore';
 import { channels, type Channel } from '../types/music';
 
+export const DEFAULT_LOFI_KIT_URLS: Record<Channel, string> = {
+  KICK: '/samples/lofi-kit/kick.wav',
+  SNARE: '/samples/lofi-kit/snare.wav',
+  RIM: '/samples/lofi-kit/rim.wav',
+  CH: '/samples/lofi-kit/ch.wav',
+  OH: '/samples/lofi-kit/oh.wav',
+};
+
 export class DustyKit {
   private low = new Tone.Filter(1200, 'lowpass');
   private high = new Tone.Filter(6200, 'highpass');
@@ -34,8 +42,10 @@ export class DustyKit {
     volume: -26,
     envelope: { attack: 0.002, decay: 0.33, release: 0.03 },
   });
+  private defaultPlayers = new Map<Channel, Tone.Player>();
   private players = new Map<Channel, Tone.Player>();
   private pending = new Map<Channel, string>();
+  private disposed = false;
 
   constructor(private output: Tone.Gain) {
     this.kick.chain(this.low, output);
@@ -45,14 +55,48 @@ export class DustyKit {
     this.closed.connect(this.high);
     this.open.connect(this.high);
     this.high.connect(output);
+    void this.preloadDefaults();
+  }
+
+  private async preloadDefaults(): Promise<void> {
+    await Promise.allSettled(
+      channels.map(async (channel) => {
+        const player = new Tone.Player({ volume: -5, fadeOut: 0.005 });
+        try {
+          await player.load(DEFAULT_LOFI_KIT_URLS[channel]);
+          if (this.disposed) {
+            player.dispose();
+            return;
+          }
+          player.connect(this.output);
+          this.defaultPlayers.set(channel, player);
+        } catch {
+          player.dispose();
+        }
+      }),
+    );
   }
 
   hit(channel: Channel, time: number) {
-    const player = this.players.get(channel);
-    if (player) {
-      player.start(time);
+    if (channel === 'CH') {
+      const customOh = this.players.get('OH');
+      if (customOh?.loaded) customOh.stop(time);
+      const defaultOh = this.defaultPlayers.get('OH');
+      if (defaultOh?.loaded) defaultOh.stop(time);
+    }
+
+    const custom = this.players.get(channel);
+    if (custom?.loaded) {
+      custom.start(time);
       return;
     }
+
+    const defaultSample = this.defaultPlayers.get(channel);
+    if (defaultSample?.loaded) {
+      defaultSample.start(time);
+      return;
+    }
+
     switch (channel) {
       case 'KICK':
         this.kick.triggerAttackRelease('C1', 0.16, time);
@@ -80,7 +124,7 @@ export class DustyKit {
     try {
       await player.load(url);
       // A reset or newer file may have won while decoding.
-      if (this.pending.get(channel) !== url) return;
+      if (this.disposed || this.pending.get(channel) !== url) return;
       player.connect(this.output);
       this.players.get(channel)?.dispose();
       this.players.set(channel, player);
@@ -104,10 +148,14 @@ export class DustyKit {
 
   stop() {
     for (const player of this.players.values()) player.stop();
+    for (const player of this.defaultPlayers.values()) player.stop();
   }
 
   dispose() {
+    this.disposed = true;
     this.reset();
+    for (const player of this.defaultPlayers.values()) player.dispose();
+    this.defaultPlayers.clear();
     for (const node of [
       this.kick,
       this.low,

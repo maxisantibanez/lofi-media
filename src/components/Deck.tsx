@@ -9,9 +9,14 @@ import {
   type ScaleKeyMapping,
 } from '../engine/keyboardScale';
 import { melodyPhrase, melodyRange } from '../engine/melodyEngine';
+import { MELODY_INSTRUMENTS } from '../engine/melodyInstruments';
 import { resolveProgression } from '../engine/voiceLeading';
 import { defaultMix, useLabStore } from '../store/useLabStore';
-import { tracks, type Melody } from '../types/music';
+import {
+  tracks,
+  type Melody,
+  type MelodyInstrumentId,
+} from '../types/music';
 import { ChordEditor } from './ChordEditor';
 import { ChordGrid } from './ChordGrid';
 import { DrumDeck } from './DrumDeck';
@@ -95,6 +100,7 @@ function MelodyDeck({ children }: PropsWithChildren) {
   const keyboardRecordEnabled = useLabStore((s) => s.keyboardRecordEnabled);
   const activeLiveKeyCodes = useLabStore((s) => s.activeLiveKeyCodes);
   const lastLiveNote = useLabStore((s) => s.lastLiveNote);
+  const activePadBank = useLabStore((s) => s.activePadBank);
 
   const index = slots.findIndex((slot) => slot.id === id);
   const safeIndex = index >= 0 ? index : 0;
@@ -114,9 +120,14 @@ function MelodyDeck({ children }: PropsWithChildren) {
     setKeyboardBaseOctave,
     setKeyboardRecordEnabled,
     setLiveKeyActive,
+    setActivePadBank,
     clearMelodyPhrases,
     recordLiveMelodyStep,
   } = useLabStore.getState();
+
+  const hasBankB = slots.length > 8;
+  const visibleBank: 0 | 1 = hasBankB ? activePadBank : 0;
+  const visibleSlots = slots.slice(visibleBank * 8, visibleBank * 8 + 8);
 
   const pointerHeldRef = useRef<Map<number, { code: string; note: string }>>(
     new Map(),
@@ -174,11 +185,15 @@ function MelodyDeck({ children }: PropsWithChildren) {
     audioEngine.triggerLiveMelodyRelease(held.note);
   };
 
+  const activeInstrumentLabel =
+    MELODY_INSTRUMENTS.find((item) => item.id === melody.instrument)?.label ??
+    'Lo-Fi Bell';
+
   return (
     <>
       <section className="panel editor module melody-panel">
         <div className="rail">
-          <h2>Lo-Fi Bell</h2>
+          <h2>{activeInstrumentLabel}</h2>
           <button
             type="button"
             className="key kb-toggle"
@@ -201,7 +216,7 @@ function MelodyDeck({ children }: PropsWithChildren) {
 
         <div className="melody-top-row">
           <KnobControl
-            size={64}
+            size={58}
             label="Density"
             min={0}
             max={1}
@@ -215,8 +230,29 @@ function MelodyDeck({ children }: PropsWithChildren) {
             <div className="melody-gen-row">
               <div className="fields">
                 <label>
+                  Instrument
+                  <select
+                    aria-label="Instrument"
+                    value={melody.instrument}
+                    onChange={(e) =>
+                      setMelody({
+                        instrument: e.target.value as MelodyInstrumentId,
+                      })
+                    }
+                  >
+                    {MELODY_INSTRUMENTS.map((inst) => (
+                      <option key={inst.id} value={inst.id}>
+                        {inst.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              <div className="fields">
+                <label>
                   Style
                   <select
+                    aria-label="Style"
                     value={melody.style}
                     onChange={(e) =>
                       setMelody({ style: e.target.value as Melody['style'] })
@@ -279,6 +315,26 @@ function MelodyDeck({ children }: PropsWithChildren) {
               {safeIndex + 1} / {slots.length}
             </em>
           </h2>
+          {hasBankB && (
+            <div className="phrase-bank" role="group" aria-label="Phrase bank">
+              <button
+                type="button"
+                className="key"
+                aria-pressed={visibleBank === 0}
+                onClick={() => setActivePadBank(0)}
+              >
+                A
+              </button>
+              <button
+                type="button"
+                className="key"
+                aria-pressed={visibleBank === 1}
+                onClick={() => setActivePadBank(1)}
+              >
+                B
+              </button>
+            </div>
+          )}
           <button
             type="button"
             className="key rec-btn"
@@ -308,7 +364,7 @@ function MelodyDeck({ children }: PropsWithChildren) {
         </div>
 
         <div className="phrase-pads">
-          {slots.map((slot) => (
+          {visibleSlots.map((slot) => (
             <button
               type="button"
               className="key"

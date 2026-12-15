@@ -5,6 +5,7 @@ import { createRng } from './humanizer';
 export const melodyRange = Array.from({ length: 20 }, (_, i) => 67 + i);
 export const defaultMelody: Melody = {
   enabled: false,
+  instrument: 'lofi-bell',
   style: 'pentatonic',
   density: 0.65,
   seed: 1974,

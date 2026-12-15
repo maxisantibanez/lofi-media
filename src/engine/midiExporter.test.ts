@@ -83,4 +83,41 @@ describe('midiExporter', () => {
     expect(secondBassNote.midi).toBe(40);
     expect(secondBassNote.name).toBe('E2');
   });
+
+  it('exports 16-pad progressions accurately across all 4 tracks including the final pad melody', () => {
+    const sixteenSlots = Array.from({ length: 16 }, (_, i) => ({
+      ...PRESETS[0].slots[i % 4],
+      id: `slot-${i + 1}`,
+    }));
+    const chords = resolveProgression(sixteenSlots, true);
+    const melody = {
+      ...defaultMelody,
+      enabled: true,
+      phrases: {
+        'slot-16': [81, null, null, null, null, null, null, null],
+      },
+      lockedSlots: ['slot-16'],
+    };
+    const drums = {
+      ...defaultDrums,
+      enabled: true,
+    };
+
+    const parsed = new Midi(
+      exportMidiBytes(chords, 120, DEFAULT_HUMANIZE, {
+        key: 'C Major',
+        melody,
+        drums,
+      }),
+    );
+
+    expect(parsed.tracks).toHaveLength(4);
+    expect(parsed.tracks[1].notes).toHaveLength(16);
+    // At 120 BPM (0.5s/beat), pad 16 starts at beat 60 -> 30.0s
+    const lastMelodyNote = parsed.tracks[2].notes.find(
+      (n) => Math.abs(n.time - 30) < 0.05 && n.midi === 81,
+    );
+    expect(lastMelodyNote).toBeDefined();
+    expect(parsed.tracks[3].notes.at(-1)!.time).toBeGreaterThan(31);
+  });
 });

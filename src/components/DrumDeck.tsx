@@ -119,7 +119,7 @@ export function DrumDeck({ children }: PropsWithChildren) {
           {message ||
             (Object.keys(names).length
               ? 'Custom samples / local only'
-              : 'Built-in Dusty Kit')}
+              : 'Default Lo-Fi Drumkit')}
         </small>
         <div className="rail">
           {picker('Load folder', undefined, true)}
@@ -132,7 +132,7 @@ export function DrumDeck({ children }: PropsWithChildren) {
               notify('');
             }}
           >
-            Reset to Dusty Kit
+            Reset to Default Kit
           </button>
         </div>
       </section>

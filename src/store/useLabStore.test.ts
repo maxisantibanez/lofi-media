@@ -91,23 +91,79 @@ describe('useLabStore', () => {
     expect(useLabStore.getState().slots[3].symbol).toBe('E7#9');
   });
 
-  it('enforces 4 to 8 pad slots when adding or removing slots', () => {
+  it('enforces 1 to 16 pad slots when adding or removing slots', () => {
     const store = useLabStore.getState();
-    expect(useLabStore.getState().slots).toHaveLength(MIN_SLOTS);
+    expect(useLabStore.getState().slots).toHaveLength(4);
 
-    // Cannot remove below MIN_SLOTS (4)
-    store.removeSlot('slot-1');
-    expect(useLabStore.getState().slots).toHaveLength(MIN_SLOTS);
-
-    // Add up to MAX_SLOTS (8)
+    // Cannot remove below MIN_SLOTS (1)
     for (let i = 0; i < 6; i++) {
+      const id = useLabStore.getState().slots[0].id;
+      store.removeSlot(id);
+    }
+    expect(useLabStore.getState().slots).toHaveLength(MIN_SLOTS);
+
+    // Add up to MAX_SLOTS (16)
+    for (let i = 0; i < 20; i++) {
       store.addSlot();
     }
     expect(useLabStore.getState().slots).toHaveLength(MAX_SLOTS);
 
-    // Remove one back down to 7
+    // Remove one back down to 15
     const lastId = useLabStore.getState().slots[MAX_SLOTS - 1].id;
     store.removeSlot(lastId);
     expect(useLabStore.getState().slots).toHaveLength(MAX_SLOTS - 1);
+  });
+
+  it('duplicates progressions 4 -> 8 -> 16 with cloned phrases/locks and preserves instrument in ?p= share URLs', () => {
+    const store = useLabStore.getState();
+    store.setMelody({
+      enabled: true,
+      instrument: 'wurli-lead',
+      phrases: { 'slot-1': [72, 74, null, 76, null, null, null, null] },
+      lockedSlots: ['slot-1'],
+    });
+
+    store.duplicateProgression();
+    expect(useLabStore.getState().slots).toHaveLength(8);
+    const clonedSlotId = useLabStore.getState().slots[4].id;
+    expect(useLabStore.getState().melody.phrases[clonedSlotId]).toEqual([
+      72, 74, null, 76, null, null, null, null,
+    ]);
+    expect(useLabStore.getState().melody.lockedSlots).toContain(clonedSlotId);
+
+    store.duplicateProgression();
+    expect(useLabStore.getState().slots).toHaveLength(MAX_SLOTS);
+    expect(useLabStore.getState().activePadBank).toBe(1);
+
+    // Further duplication stops strictly at 16
+    store.duplicateProgression();
+    expect(useLabStore.getState().slots).toHaveLength(MAX_SLOTS);
+
+    // Duplicate single pad when < 16
+    store.removeSlot(useLabStore.getState().slots[15].id);
+    expect(useLabStore.getState().slots).toHaveLength(15);
+    store.duplicatePad('slot-1');
+    expect(useLabStore.getState().slots).toHaveLength(MAX_SLOTS);
+
+    // Round-trip ?p= URL with 16 pads and wurli-lead instrument
+    const snapshot = extractSerializableState(useLabStore.getState());
+    const restored = deserializeLabState(serializeLabState(snapshot));
+    expect(restored?.slots).toHaveLength(16);
+    expect(restored?.melody.instrument).toBe('wurli-lead');
+
+    // Legacy payloads without melody.instrument fall back cleanly to lofi-bell
+    const legacyJson = JSON.stringify(snapshot).replace(
+      ',"instrument":"wurli-lead"',
+      '',
+    );
+    const bytes = new TextEncoder().encode(legacyJson);
+    let bin = '';
+    for (const b of bytes) bin += String.fromCharCode(b);
+    const legacyEncoded = btoa(bin)
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/g, '');
+    const legacyRestored = deserializeLabState(legacyEncoded);
+    expect(legacyRestored?.melody.instrument).toBe('lofi-bell');
   });
 });

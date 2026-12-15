@@ -28,3 +28,6 @@ desktop.ini
 .vscode/*
 !.vscode/extensions.json
 .idea/
+
+# Raw unmapped local sample archive
+LOFI DRUMKIT/

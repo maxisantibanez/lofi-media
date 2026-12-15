@@ -57,8 +57,17 @@ export interface Preset {
   readonly fx?: Partial<FxParams>;
 }
 
+export type MelodyInstrumentId =
+  | 'lofi-bell'
+  | 'jazz-vibes'
+  | 'tape-flute'
+  | 'nylon-pluck'
+  | 'vhs-synth'
+  | 'wurli-lead';
+
 export interface Melody {
   enabled: boolean;
+  instrument: MelodyInstrumentId;
   density: number;
   style: 'sparse' | 'pentatonic' | 'arp';
   seed: number;

@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { audioEngine } from '../engine/audioEngine';
 import {
   measureAverageVoiceDistance,
@@ -12,10 +12,31 @@ export const ChordGrid: React.FC<React.PropsWithChildren> = ({ children }) => {
   const selectedSlotId = useLabStore((s) => s.selectedSlotId);
   const activeSlotIndex = useLabStore((s) => s.activeSlotIndex);
   const isPlaying = useLabStore((s) => s.isPlaying);
+  const activePadBank = useLabStore((s) => s.activePadBank);
+  const followBank = useLabStore((s) => s.followBank);
 
   const selectSlot = useLabStore((s) => s.selectSlot);
   const toggleMuteSlot = useLabStore((s) => s.toggleMuteSlot);
   const addSlot = useLabStore((s) => s.addSlot);
+  const duplicateProgression = useLabStore((s) => s.duplicateProgression);
+  const setActivePadBank = useLabStore((s) => s.setActivePadBank);
+  const setFollowBank = useLabStore((s) => s.setFollowBank);
+
+  const hasBankB = slots.length > 8;
+  const visibleBank: 0 | 1 = hasBankB ? activePadBank : 0;
+
+  const prevPlayingBankRef = useRef<0 | 1 | null>(null);
+  useEffect(() => {
+    if (!followBank || !isPlaying || activeSlotIndex < 0) {
+      prevPlayingBankRef.current = null;
+      return;
+    }
+    const playingBank: 0 | 1 = activeSlotIndex >= 8 ? 1 : 0;
+    if (prevPlayingBankRef.current !== playingBank) {
+      prevPlayingBankRef.current = playingBank;
+      setActivePadBank(playingBank);
+    }
+  }, [followBank, isPlaying, activeSlotIndex, setActivePadBank]);
 
   const resolved = useMemo(
     () => resolveProgression(slots, voiceLeading),
@@ -27,6 +48,10 @@ export const ChordGrid: React.FC<React.PropsWithChildren> = ({ children }) => {
     [resolved],
   );
 
+  const visibleSlots = slots.slice(visibleBank * 8, visibleBank * 8 + 8);
+  const bankAPlaying = isPlaying && activeSlotIndex >= 0 && activeSlotIndex < 8;
+  const bankBPlaying = isPlaying && activeSlotIndex >= 8;
+
   return (
     <section className="pads">
       <div className="rail">
@@ -36,17 +61,63 @@ export const ChordGrid: React.FC<React.PropsWithChildren> = ({ children }) => {
             {slots.length} / {MAX_SLOTS}
           </em>
         </h2>
+        {hasBankB && (
+          <div className="bank-switch" role="group" aria-label="Pad banks">
+            <button
+              type="button"
+              className="key bank-btn"
+              aria-pressed={visibleBank === 0}
+              data-playing={bankAPlaying}
+              onClick={() => setActivePadBank(0)}
+              title="Pads 01–08"
+            >
+              <i />
+              BANK A
+            </button>
+            <button
+              type="button"
+              className="key bank-btn"
+              aria-pressed={visibleBank === 1}
+              data-playing={bankBPlaying}
+              onClick={() => setActivePadBank(1)}
+              title="Pads 09–16"
+            >
+              <i />
+              BANK B
+            </button>
+            <button
+              type="button"
+              className="key follow-btn"
+              aria-pressed={followBank}
+              onClick={() => setFollowBank(!followBank)}
+              title="Auto-switch visible bank following playback"
+            >
+              FOLLOW
+            </button>
+          </div>
+        )}
         <small>Avg voice step: {avgStep.toFixed(1)} ST</small>
         <button
+          type="button"
           className="key"
-          disabled={slots.length === MAX_SLOTS}
+          disabled={slots.length >= MAX_SLOTS}
+          onClick={duplicateProgression}
+          title="Duplicate progression pads up to 16"
+        >
+          Dup ×2
+        </button>
+        <button
+          type="button"
+          className="key"
+          disabled={slots.length >= MAX_SLOTS}
           onClick={addSlot}
         >
           + Add pad
         </button>
       </div>
       <div className="bank">
-        {slots.map((slot, index) => {
+        {visibleSlots.map((slot, localIndex) => {
+          const index = visibleBank * 8 + localIndex;
           const chord = resolved[index];
           return (
             <div
@@ -57,6 +128,7 @@ export const ChordGrid: React.FC<React.PropsWithChildren> = ({ children }) => {
               data-muted={slot.muted}
             >
               <button
+                type="button"
                 className="face"
                 aria-pressed={slot.id === selectedSlotId}
                 onClick={() => selectSlot(slot.id)}
@@ -79,6 +151,7 @@ export const ChordGrid: React.FC<React.PropsWithChildren> = ({ children }) => {
               </button>
               <div>
                 <button
+                  type="button"
                   aria-label={'Audition pad ' + (index + 1)}
                   onClick={() => {
                     selectSlot(slot.id);
@@ -90,6 +163,7 @@ export const ChordGrid: React.FC<React.PropsWithChildren> = ({ children }) => {
                   </svg>
                 </button>
                 <button
+                  type="button"
                   aria-label={
                     (slot.muted ? 'Unmute' : 'Mute') + ' pad ' + (index + 1)
                   }

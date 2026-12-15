@@ -201,10 +201,10 @@
 .melody-top-row {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
 }
 .melody-top-row .dial {
-  width: 78px;
+  width: 66px;
   flex-shrink: 0;
 }
 .melody-right-controls {
@@ -215,22 +215,61 @@
   gap: 7px;
 }
 .melody-gen-row {
-  display: flex;
-  align-items: flex-end;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: 1.25fr 0.95fr auto;
+  align-items: end;
+  gap: 6px;
 }
 .melody-gen-row .fields {
-  flex: 1;
   min-width: 0;
 }
 .melody-gen-row .fields select {
   height: 32px;
   margin-top: 4px;
-  font-size: 12px;
+  padding: 0 20px 0 6px;
+  font-size: 11.5px;
+}
+.melody-gen-row .fields label:after {
+  right: 7px;
+  bottom: 13px;
 }
 .melody-gen-row > .key {
   height: 32px;
-  padding: 0 9px;
+  padding: 0 7px;
+  font-size: 9.5px;
+}
+.bank-switch,
+.phrase-bank {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.bank-btn i {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #18191c;
+  box-shadow:
+    0 1px #fff3,
+    inset 0 1px 2px #0006;
+}
+.bank-btn[data-playing='true'] i {
+  background: #ffad63;
+  box-shadow: 0 0 8px #ff802f;
+}
+.bank-btn[aria-pressed='true'],
+.follow-btn[aria-pressed='true'],
+.phrase-bank .key[aria-pressed='true'] {
+  color: var(--led);
+  border-color: #c3753c;
+  background: linear-gradient(#482d20, #2b211d);
+  box-shadow: var(--groove);
+}
+.phrase-bank .key {
+  min-width: 24px !important;
+  height: 26px !important;
+  padding: 0 6px !important;
   font-size: 10px;
 }
 .kb-bar {
@@ -409,6 +448,11 @@
     gap: 14px;
   }
 }
+@media (max-width: 1120px) {
+  .pads .rail small {
+    display: none;
+  }
+}
 @media (max-width: 930px) {
   .pads nav .key {
     padding: 0 10px;
@@ -494,6 +538,20 @@
   }
   .melody-top-row .dial {
     width: 100%;
+  }
+  .melody-gen-row {
+    grid-template-columns: 1fr 1fr;
+  }
+  .melody-gen-row > .key {
+    grid-column: 1 / -1;
+  }
+  .pads .rail {
+    gap: 5px;
+  }
+  .bank-switch .key {
+    height: 28px;
+    padding: 0 6px;
+    font-size: 9px;
   }
   .kb-bar {
     flex-wrap: wrap;

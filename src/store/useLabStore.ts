@@ -6,6 +6,7 @@ import {
   type KeyboardScaleMode,
 } from '../engine/keyboardScale';
 import { defaultMelody, melodyPhrase, reroll } from '../engine/melodyEngine';
+import { isMelodyInstrumentId } from '../engine/melodyInstruments';
 import { resolveProgression } from '../engine/voiceLeading';
 import {
   channels,
@@ -23,8 +24,8 @@ import type {
   SerializedLabState,
 } from '../types/music';
 
-export const MIN_SLOTS = 4;
-export const MAX_SLOTS = 8;
+export const MIN_SLOTS = 1;
+export const MAX_SLOTS = 16;
 export const MIN_BPM = 50;
 export const MAX_BPM = 160;
 
@@ -45,6 +46,8 @@ export interface LabState extends SerializedLabState {
   keyboardRecordEnabled: boolean;
   activeLiveKeyCodes: readonly string[];
   lastLiveNote: LiveNoteInfo | null;
+  activePadBank: 0 | 1;
+  followBank: boolean;
   setKeyboardPlayEnabled: (enabled: boolean) => void;
   setKeyboardScaleMode: (mode: KeyboardScaleMode) => void;
   setKeyboardBaseOctave: (octave: number) => void;
@@ -53,6 +56,10 @@ export interface LabState extends SerializedLabState {
   clearLiveKeys: () => void;
   clearMelodyPhrases: () => void;
   recordLiveMelodyStep: (midi: number) => void;
+  setActivePadBank: (bank: 0 | 1) => void;
+  setFollowBank: (follow: boolean) => void;
+  duplicateProgression: () => void;
+  duplicatePad: (slotId: string) => void;
   playhead: { drum: number; melody: number };
   sampleNames: Partial<Record<(typeof channels)[number], string>>;
   readonly selectedSlotId: string;
@@ -153,6 +160,16 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function nextUniqueSlotId(used: Set<string>): string {
+  let counter = 1;
+  while (used.has(`slot-${counter}`)) {
+    counter += 1;
+  }
+  const id = `slot-${counter}`;
+  used.add(id);
+  return id;
+}
+
 function readGroove(data: Record<string, unknown>, slots: ChordSlot[]) {
   const m = data.melody ?? defaultMelody;
   const d = data.drums ?? defaultDrums;
@@ -173,6 +190,13 @@ function readGroove(data: Record<string, unknown>, slots: ChordSlot[]) {
     !isRecord(d.pattern)
   )
     return null;
+  const instrument =
+    m.instrument === undefined
+      ? 'lofi-bell'
+      : isMelodyInstrumentId(m.instrument)
+        ? m.instrument
+        : null;
+  if (!instrument) return null;
   const phrases: Melody['phrases'] = Object.create(null);
   for (const { id } of slots) {
     if (!Object.hasOwn(m.phrases, id)) continue;
@@ -189,6 +213,7 @@ function readGroove(data: Record<string, unknown>, slots: ChordSlot[]) {
   }
   const melody: Melody = {
     enabled: m.enabled,
+    instrument,
     seed: m.seed >>> 0,
     density: clamp(m.density, 0, 1),
     style: m.style,
@@ -225,7 +250,7 @@ export function deserializeLabState(
   encoded: string,
 ): SerializedLabState | null {
   try {
-    if (!encoded || encoded.length > 16384) return null;
+    if (!encoded || encoded.length > 32768) return null;
     const bytes = fromBase64Url(encoded);
     const json = new TextDecoder().decode(bytes);
     const parsed: unknown = JSON.parse(json);
@@ -344,6 +369,8 @@ export const useLabStore = create<LabState>((set) => ({
   keyboardRecordEnabled: false,
   activeLiveKeyCodes: [],
   lastLiveNote: null,
+  activePadBank: 0,
+  followBank: true,
   setMelody: (patch) => set((s) => ({ melody: { ...s.melody, ...patch } })),
   reroll: () => set((s) => ({ melody: reroll(s.melody) })),
   setDrums: (patch) => set((s) => ({ drums: { ...s.drums, ...patch } })),
@@ -429,6 +456,81 @@ export const useLabStore = create<LabState>((set) => ({
 
   setVoiceLeading: (voiceLeading) => set({ voiceLeading }),
 
+  setActivePadBank: (activePadBank) => set({ activePadBank }),
+
+  setFollowBank: (followBank) => set({ followBank }),
+
+  duplicateProgression: () =>
+    set((state) => {
+      if (state.slots.length >= MAX_SLOTS) return state;
+      const room = MAX_SLOTS - state.slots.length;
+      const sources = state.slots.slice(0, room);
+      const usedIds = new Set(state.slots.map((s) => s.id));
+      const nextPhrases: Melody['phrases'] = { ...state.melody.phrases };
+      const nextLocked = [...state.melody.lockedSlots];
+      const appended: ChordSlot[] = [];
+
+      for (const src of sources) {
+        const nextId = nextUniqueSlotId(usedIds);
+        appended.push({ ...src, id: nextId });
+        if (Object.hasOwn(state.melody.phrases, src.id)) {
+          nextPhrases[nextId] = state.melody.phrases[src.id].slice();
+        }
+        if (state.melody.lockedSlots.includes(src.id)) {
+          nextLocked.push(nextId);
+        }
+      }
+
+      const nextSlots = [...state.slots, ...appended];
+      return {
+        activePresetId: null,
+        slots: nextSlots,
+        activePadBank: nextSlots.length > 8 ? 1 : 0,
+        melody: {
+          ...state.melody,
+          phrases: nextPhrases,
+          lockedSlots: nextLocked,
+        },
+      };
+    }),
+
+  duplicatePad: (slotId) =>
+    set((state) => {
+      if (state.slots.length >= MAX_SLOTS) return state;
+      const idx = state.slots.findIndex((s) => s.id === slotId);
+      if (idx === -1) return state;
+
+      const src = state.slots[idx];
+      const usedIds = new Set(state.slots.map((s) => s.id));
+      const nextId = nextUniqueSlotId(usedIds);
+      const clonedSlot: ChordSlot = { ...src, id: nextId };
+      const nextSlots = [
+        ...state.slots.slice(0, idx + 1),
+        clonedSlot,
+        ...state.slots.slice(idx + 1),
+      ];
+
+      const nextPhrases = { ...state.melody.phrases };
+      if (Object.hasOwn(state.melody.phrases, src.id)) {
+        nextPhrases[nextId] = state.melody.phrases[src.id].slice();
+      }
+      const nextLocked = state.melody.lockedSlots.includes(src.id)
+        ? [...state.melody.lockedSlots, nextId]
+        : state.melody.lockedSlots;
+
+      return {
+        activePresetId: null,
+        slots: nextSlots,
+        selectedSlotId: nextId,
+        activePadBank: idx + 1 >= 8 ? 1 : state.activePadBank,
+        melody: {
+          ...state.melody,
+          phrases: nextPhrases,
+          lockedSlots: nextLocked,
+        },
+      };
+    }),
+
   loadPreset: (presetId) => {
     const preset = PRESETS.find((p) => p.id === presetId);
     if (!preset) return;
@@ -437,6 +539,7 @@ export const useLabStore = create<LabState>((set) => ({
       ...next,
       selectedSlotId: next.slots[0].id,
       activeSlotIndex: -1,
+      activePadBank: 0,
     });
   },
 
@@ -464,22 +567,21 @@ export const useLabStore = create<LabState>((set) => ({
     set((state) => {
       if (state.slots.length >= MAX_SLOTS) return state;
       const existingIds = new Set(state.slots.map((s) => s.id));
-      let counter = state.slots.length + 1;
-      while (existingIds.has(`slot-${counter}`)) {
-        counter += 1;
-      }
+      const nextId = nextUniqueSlotId(existingIds);
       const last = state.slots[state.slots.length - 1];
       const newSlot: ChordSlot = {
-        id: `slot-${counter}`,
+        id: nextId,
         symbol: last?.symbol ?? 'Cmaj7',
         beats: last?.beats ?? 4,
         octaveOffset: 0,
         muted: false,
       };
+      const nextSlots = [...state.slots, newSlot];
       return {
         activePresetId: null,
-        slots: [...state.slots, newSlot],
+        slots: nextSlots,
         selectedSlotId: newSlot.id,
+        activePadBank: nextSlots.length > 8 ? 1 : 0,
       };
     }),
 
@@ -496,6 +598,7 @@ export const useLabStore = create<LabState>((set) => ({
       return {
         activePresetId: null,
         slots: nextSlots,
+        activePadBank: nextSlots.length <= 8 ? 0 : state.activePadBank,
         melody: {
           ...state.melody,
           phrases,
@@ -579,6 +682,7 @@ export const useLabStore = create<LabState>((set) => ({
       ...data,
       selectedSlotId: data.slots[0]?.id ?? 'slot-1',
       activeSlotIndex: -1,
+      activePadBank: 0,
     }),
 }));
 

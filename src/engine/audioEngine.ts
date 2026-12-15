@@ -5,11 +5,16 @@ import {
   tracks,
   type Channel,
   type FxParams,
+  type MelodyInstrumentId,
   type Mixer,
   type Track,
 } from '../types/music';
 import { DustyKit } from './dustyKit';
 import { drumOffset } from './drumEngine';
+import {
+  createMelodyInstrument,
+  type MelodyVoiceRig,
+} from './melodyInstruments';
 import { melodyPhrase, noteLength } from './melodyEngine';
 import { humanizeChord } from './humanizer';
 import { resolveProgression } from './voiceLeading';
@@ -71,8 +76,7 @@ class AudioEngine {
   private buses = new Map<Track, Tone.Gain>();
   private kit?: DustyKit;
   private kitGeneration = 0;
-  private bell?: Tone.PolySynth<Tone.FMSynth>;
-  private delay?: Tone.FeedbackDelay;
+  private melodyRig?: MelodyVoiceRig;
   private step = 0;
   private beatCursor: StepCursor = { slotIndex: 0, beatsElapsed: 0 };
   private liveHeldNotes = new Set<string>();
@@ -85,33 +89,26 @@ class AudioEngine {
     }
   }
 
-  private ensureBell() {
-    if (this.bell) return;
+  private ensureMelodyRig(instrument?: MelodyInstrumentId) {
+    const targetId = instrument ?? useLabStore.getState().melody.instrument;
+    if (this.melodyRig && this.melodyRig.id === targetId) return;
     const melodyBus = this.buses.get('melody');
     if (!melodyBus) return;
-    this.bell = new Tone.PolySynth(Tone.FMSynth, {
-      volume: -12,
-      harmonicity: 2,
-      modulationIndex: 2.4,
-      envelope: { attack: 0.012, decay: 0.48, sustain: 0.09, release: 0.55 },
-      modulationEnvelope: {
-        attack: 0.006,
-        decay: 0.23,
-        sustain: 0.01,
-        release: 0.18,
-      },
-    });
-    this.delay = new Tone.FeedbackDelay({
-      delayTime: '8n.',
-      feedback: 0.19,
-      wet: 0.14,
-    });
-    this.bell.chain(this.delay, melodyBus);
+
+    if (this.melodyRig) {
+      this.releaseAllLiveMelody();
+      this.melodyRig.synth.releaseAll();
+      this.melodyRig.dispose();
+      this.melodyRig = undefined;
+    }
+
+    this.melodyRig = createMelodyInstrument(targetId, melodyBus);
+    this.syncMix(useLabStore.getState().mix);
   }
 
   private prepareVoices() {
     const { melody, drums } = useLabStore.getState();
-    if (melody.enabled) this.ensureBell();
+    if (melody.enabled) this.ensureMelodyRig(melody.instrument);
     if (drums.enabled) this.getKit();
   }
 
@@ -363,7 +360,7 @@ class AudioEngine {
       if (state.melody.enabled) {
         const midi = melodyPhrase(chord, state.key, state.melody)[eighth];
         if (midi != null)
-          this.bell?.triggerAttackRelease(
+          this.melodyRig?.synth.triggerAttackRelease(
             Tone.Frequency(midi, 'midi').toFrequency(),
             noteLength(state.bpm),
             time,
@@ -411,8 +408,14 @@ class AudioEngine {
         state.drums.enabled !== prevState.drums.enabled
       ) {
         this.prepareVoices();
-        if (!state.melody.enabled) this.bell?.releaseAll();
+        if (!state.melody.enabled) this.melodyRig?.synth.releaseAll();
         if (!state.drums.enabled) this.kit?.stop();
+      }
+      if (
+        state.melody.instrument !== prevState.melody.instrument &&
+        (this.melodyRig || state.melody.enabled || state.keyboardPlayEnabled)
+      ) {
+        this.ensureMelodyRig(state.melody.instrument);
       }
       if (state.bpm !== prevState.bpm) {
         Tone.getTransport().bpm.rampTo(state.bpm, 0.05);
@@ -482,7 +485,7 @@ class AudioEngine {
       transport.stop();
       transport.position = 0;
       this.rhodes?.releaseAll();
-      this.bell?.releaseAll();
+      this.melodyRig?.synth.releaseAll();
       this.kit?.stop();
       this.bass?.triggerRelease();
 
@@ -525,22 +528,28 @@ class AudioEngine {
     this.liveHeldNotes.add(note);
 
     await this.ensureInitialized();
-    this.ensureBell();
-    this.syncMix(useLabStore.getState().mix);
+    const state = useLabStore.getState();
+    this.ensureMelodyRig(state.melody.instrument);
+    this.syncMix(state.mix);
 
     if (this.pendingLiveReleases.has(note)) {
       this.pendingLiveReleases.delete(note);
       this.liveHeldNotes.delete(note);
-      this.bell?.triggerAttackRelease(note, 0.22, Tone.now(), velocity);
+      this.melodyRig?.synth.triggerAttackRelease(
+        note,
+        0.22,
+        Tone.now(),
+        velocity,
+      );
       return;
     }
 
     if (!this.liveHeldNotes.has(note)) return;
-    this.bell?.triggerAttack(note, Tone.now(), velocity);
+    this.melodyRig?.synth.triggerAttack(note, Tone.now(), velocity);
   }
 
   triggerLiveMelodyRelease(note: string): void {
-    if (!this.initialized || !this.bell) {
+    if (!this.initialized || !this.melodyRig) {
       if (this.liveHeldNotes.has(note)) {
         this.pendingLiveReleases.add(note);
       }
@@ -549,13 +558,13 @@ class AudioEngine {
     }
     this.liveHeldNotes.delete(note);
     this.pendingLiveReleases.delete(note);
-    this.bell.triggerRelease(note, Tone.now());
+    this.melodyRig.synth.triggerRelease(note, Tone.now());
   }
 
   releaseAllLiveMelody(): void {
     this.liveHeldNotes.clear();
     this.pendingLiveReleases.clear();
-    this.bell?.releaseAll();
+    this.melodyRig?.synth.releaseAll();
   }
 
   async previewChord(slotId: string): Promise<void> {
@@ -594,11 +603,9 @@ class AudioEngine {
     this.releaseAllLiveMelody();
     this.stop();
     this.kitGeneration++;
-    this.bell?.dispose();
-    this.delay?.dispose();
+    this.melodyRig?.dispose();
     this.kit?.dispose();
-    this.bell = undefined;
-    this.delay = undefined;
+    this.melodyRig = undefined;
     this.kit = undefined;
     for (const bus of this.buses.values()) bus.dispose();
     this.buses.clear();
