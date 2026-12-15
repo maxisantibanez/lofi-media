@@ -1,9 +1,22 @@
 import React, { useMemo } from 'react';
 import { audioEngine } from '../engine/audioEngine';
-import { parseChordSymbol } from '../engine/voiceLeading';
+import { resolveProgression } from '../engine/voiceLeading';
 import { MIN_SLOTS, useLabStore } from '../store/useLabStore';
 
-const ROOTS = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'] as const;
+const ROOTS = [
+  'C',
+  'Db',
+  'D',
+  'Eb',
+  'E',
+  'F',
+  'Gb',
+  'G',
+  'Ab',
+  'A',
+  'Bb',
+  'B',
+] as const;
 
 const QUALITIES: ReadonlyArray<{ label: string; value: string }> = [
   { label: 'maj7', value: 'maj7' },
@@ -63,8 +76,15 @@ export const ChordEditor: React.FC = () => {
   const selectedIndex = slots.findIndex((s) => s.id === selectedSlotId);
   const slot = selectedIndex >= 0 ? slots[selectedIndex] : slots[0];
 
-  const parts = useMemo(() => decomposeSymbol(slot?.symbol ?? 'Cmaj7'), [slot?.symbol]);
-  const parsed = useMemo(() => parseChordSymbol(slot?.symbol ?? 'Cmaj7'), [slot?.symbol]);
+  const parts = useMemo(
+    () => decomposeSymbol(slot?.symbol ?? 'Cmaj7'),
+    [slot?.symbol],
+  );
+  const vl = useLabStore((s) => s.voiceLeading);
+  const chord = useMemo(
+    () => resolveProgression(slots, vl)[selectedIndex],
+    [slots, vl, selectedIndex],
+  );
 
   if (!slot) return null;
 
@@ -89,191 +109,112 @@ export const ChordEditor: React.FC = () => {
   };
 
   return (
-    <section className="hw-faceplate flex flex-col justify-between rounded-lg p-3.5">
-      <div>
-        {/* Editor Header */}
-        <div className="mb-3 flex items-center justify-between border-b border-white/[0.06] pb-2">
-          <div className="flex items-center gap-2">
-            <span className="text-[11px] font-semibold tracking-[0.16em] uppercase text-[#eceae4]">
-              Pad {String((selectedIndex >= 0 ? selectedIndex : 0) + 1).padStart(2, '0')} Editor
-            </span>
-            <span className="text-[10px] text-[#f59e0b]">
-              BASS {parsed.bassNote}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => void audioEngine.previewChord(slot.id)}
-              className="hw-keycap rounded px-2 py-0.5 text-[10px] font-semibold tracking-[0.1em] uppercase text-[#f59e0b]"
-            >
-              AUDITION
-            </button>
-            <button
-              type="button"
-              onClick={() => toggleMuteSlot(slot.id)}
-              className={`hw-keycap rounded px-2 py-0.5 text-[10px] font-semibold tracking-[0.1em] uppercase ${
-                slot.muted ? 'text-[#f97316]' : 'text-[#868b94]'
-              }`}
-            >
-              {slot.muted ? 'UNMUTE' : 'MUTE'}
-            </button>
-            <button
-              type="button"
-              disabled={!canRemove}
-              onClick={() => removeSlot(slot.id)}
-              className="hw-keycap rounded px-2 py-0.5 text-[10px] font-semibold tracking-[0.1em] uppercase text-[#868b94] hover:text-[#f97316] disabled:cursor-not-allowed disabled:opacity-35"
-            >
-              DEL
-            </button>
-          </div>
-        </div>
-
-        {/* Direct Symbol Input */}
-        <div className="mb-3 flex items-center gap-2">
-          <label
-            htmlFor="chord-symbol-input"
-            className="text-[10px] tracking-[0.14em] uppercase text-[#868b94]"
-          >
-            SYMBOL
-          </label>
+    <section className="editor panel">
+      <div className="rail">
+        <h2>
+          Pad editor <em>{String(selectedIndex + 1).padStart(2, '0')}</em>
+        </h2>
+        <button
+          className="key"
+          onClick={() => void audioEngine.previewChord(slot.id)}
+        >
+          Audition
+        </button>
+        <button
+          className="key"
+          aria-pressed={slot.muted}
+          onClick={() => toggleMuteSlot(slot.id)}
+        >
+          {slot.muted ? 'Unmute' : 'Mute'}
+        </button>
+        <button
+          className="key"
+          disabled={!canRemove}
+          onClick={() => removeSlot(slot.id)}
+        >
+          Del
+        </button>
+      </div>
+      <div className="symbol well">
+        <label>
+          Symbol
           <input
-            id="chord-symbol-input"
-            type="text"
+            aria-label="Symbol"
             value={slot.symbol}
+            placeholder="C/E"
             onChange={(e) => updateSlot(slot.id, { symbol: e.target.value })}
-            placeholder="e.g. Fmaj7, C/E, A7alt"
-            className="hw-well w-full rounded px-2.5 py-1.5 text-sm font-semibold text-[#eceae4] outline-none focus:border-[#f59e0b]/70"
           />
-        </div>
-
-        {/* Root Pitch Class */}
-        <div className="mb-3">
-          <div className="mb-1.5 text-[10px] tracking-[0.14em] uppercase text-[#868b94]">
-            ROOT
-          </div>
-          <div className="grid grid-cols-6 gap-1">
-            {ROOTS.map((r) => (
-              <button
-                key={r}
-                type="button"
-                onClick={() => setRoot(r)}
-                className={`rounded py-1 text-[11px] font-medium transition-colors ${
-                  parts.root === r
-                    ? 'bg-[#f59e0b] text-[#111214] font-semibold'
-                    : 'bg-[#131518] text-[#eceae4] border border-white/[0.06] hover:bg-white/[0.07]'
-                }`}
-              >
-                {r}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Quality Matrix */}
-        <div className="mb-3">
-          <div className="mb-1.5 text-[10px] tracking-[0.14em] uppercase text-[#868b94]">
-            QUALITY
-          </div>
-          <div className="grid grid-cols-7 gap-1">
-            {QUALITIES.map((q) => (
-              <button
-                key={q.label}
-                type="button"
-                onClick={() => setQuality(q.value)}
-                className={`rounded py-1 text-[10px] font-medium transition-colors ${
-                  parts.quality === q.value
-                    ? 'bg-[#f59e0b] text-[#111214] font-semibold'
-                    : 'bg-[#131518] text-[#eceae4] border border-white/[0.06] hover:bg-white/[0.07]'
-                }`}
-              >
-                {q.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Slash Bass */}
-        <div className="mb-3">
-          <div className="mb-1.5 text-[10px] tracking-[0.14em] uppercase text-[#868b94]">
-            SLASH BASS
-          </div>
-          <div className="grid grid-cols-7 gap-1">
-            <button
-              type="button"
-              onClick={() => setSlashBass('')}
-              className={`col-span-2 rounded py-1 text-[10px] font-medium transition-colors ${
-                parts.slashBass === ''
-                  ? 'bg-[#f59e0b]/20 text-[#f59e0b] border border-[#f59e0b]/50'
-                  : 'bg-[#131518] text-[#868b94] border border-white/[0.06] hover:text-[#eceae4]'
-              }`}
-            >
-              ROOT
-            </button>
-            {ROOTS.map((b) => (
-              <button
-                key={b}
-                type="button"
-                onClick={() => setSlashBass(b)}
-                className={`rounded py-1 text-[10px] font-medium transition-colors ${
-                  parts.slashBass === b
-                    ? 'bg-[#f59e0b] text-[#111214] font-semibold'
-                    : 'bg-[#131518] text-[#eceae4] border border-white/[0.06] hover:bg-white/[0.07]'
-                }`}
-              >
-                /{b}
-              </button>
-            ))}
-          </div>
+        </label>
+        <div>
+          <small>Bass {chord?.bassNote}</small>
+          {chord?.voicingNotes.join(' ')}
         </div>
       </div>
-
-      {/* Duration & Octave Offset */}
-      <div className="grid grid-cols-2 gap-3 border-t border-white/[0.06] pt-2.5">
-        <div>
-          <div className="mb-1 text-[10px] tracking-[0.14em] uppercase text-[#868b94]">
-            BEATS
-          </div>
-          <div className="grid grid-cols-4 gap-1">
-            {DURATION_OPTIONS.map((b) => (
-              <button
-                key={b}
-                type="button"
-                onClick={() => updateSlot(slot.id, { beats: b })}
-                className={`rounded py-1 text-[11px] font-medium tabular-nums ${
-                  slot.beats === b
-                    ? 'bg-[#f59e0b]/20 text-[#f59e0b] border border-[#f59e0b]/50'
-                    : 'bg-[#131518] text-[#868b94] border border-white/[0.06] hover:text-[#eceae4]'
-                }`}
-              >
-                {b}B
-              </button>
+      <div className="fields">
+        <label>
+          Root
+          <select value={parts.root} onChange={(e) => setRoot(e.target.value)}>
+            {ROOTS.map((r) => (
+              <option key={r}>{r}</option>
             ))}
-          </div>
-        </div>
-
-        <div>
-          <div className="mb-1 text-[10px] tracking-[0.14em] uppercase text-[#868b94]">
-            VOICING OCT
-          </div>
-          <div className="grid grid-cols-3 gap-1">
-            {([-1, 0, 1] as const).map((oct) => (
-              <button
-                key={oct}
-                type="button"
-                onClick={() => updateSlot(slot.id, { octaveOffset: oct })}
-                className={`rounded py-1 text-[11px] font-medium tabular-nums ${
-                  slot.octaveOffset === oct
-                    ? 'bg-[#f59e0b]/20 text-[#f59e0b] border border-[#f59e0b]/50'
-                    : 'bg-[#131518] text-[#868b94] border border-white/[0.06] hover:text-[#eceae4]'
-                }`}
-              >
-                {oct > 0 ? `+${oct}` : oct}
-              </button>
+          </select>
+        </label>
+        <label>
+          Quality
+          <select
+            value={parts.quality}
+            onChange={(e) => setQuality(e.target.value)}
+          >
+            {!QUALITIES.some((q) => q.value === parts.quality) && (
+              <option>{parts.quality}</option>
+            )}
+            {QUALITIES.map((q) => (
+              <option key={q.label} value={q.value}>
+                {q.label}
+              </option>
             ))}
-          </div>
-        </div>
+          </select>
+        </label>
+        <label>
+          Slash bass
+          <select
+            value={parts.slashBass}
+            onChange={(e) => setSlashBass(e.target.value)}
+          >
+            <option value="">Root</option>
+            {ROOTS.map((b) => (
+              <option key={b} value={b}>
+                /{b}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <div className="steps">
+        <fieldset>
+          <legend>Beats</legend>
+          {DURATION_OPTIONS.map((b) => (
+            <button
+              key={b}
+              aria-pressed={slot.beats === b}
+              onClick={() => updateSlot(slot.id, { beats: b })}
+            >
+              {b}
+            </button>
+          ))}
+        </fieldset>
+        <fieldset>
+          <legend>Octave</legend>
+          {[-1, 0, 1].map((o) => (
+            <button
+              key={o}
+              aria-pressed={slot.octaveOffset === o}
+              onClick={() => updateSlot(slot.id, { octaveOffset: o })}
+            >
+              {o > 0 ? '+1' : o}
+            </button>
+          ))}
+        </fieldset>
       </div>
     </section>
   );

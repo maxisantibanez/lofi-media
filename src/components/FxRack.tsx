@@ -11,24 +11,22 @@ export const FxRack: React.FC = () => {
   const reseedHumanize = useLabStore((s) => s.reseedHumanize);
 
   return (
-    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+    <div className="rack">
       {/* HUMANIZE MODULE */}
-      <section className="hw-faceplate rounded-lg p-3.5">
-        <div className="mb-3 flex items-center justify-between border-b border-white/[0.06] pb-2">
-          <span className="text-[11px] font-semibold tracking-[0.16em] uppercase text-[#eceae4]">
-            Humanize
-          </span>
+      <section className="panel">
+        <div className="rail">
+          <h2>Humanize</h2>
           <button
             type="button"
             onClick={reseedHumanize}
-            className="hw-keycap rounded px-2 py-0.5 text-[10px] tracking-[0.12em] text-[#868b94] hover:text-[#f59e0b]"
+            className="key"
             title="Regenerate deterministic humanization seed"
           >
             SEED #{humanize.seed}
           </button>
         </div>
 
-        <div className="grid grid-cols-4 gap-2 pt-1">
+        <div className="knobs">
           <KnobControl
             label="Strum"
             value={humanize.strumMs}
@@ -73,17 +71,15 @@ export const FxRack: React.FC = () => {
       </section>
 
       {/* TAPE & SPACE FX MODULE */}
-      <section className="hw-faceplate rounded-lg p-3.5">
-        <div className="mb-3 flex items-center justify-between border-b border-white/[0.06] pb-2">
-          <span className="text-[11px] font-semibold tracking-[0.16em] uppercase text-[#eceae4]">
-            Tape &amp; Space
-          </span>
-          <span className="text-[10px] tracking-[0.12em] uppercase text-[#868b94]">
+      <section className="panel">
+        <div className="rail">
+          <h2>Tape &amp; Space</h2>
+          <span className="text-[10px] tracking-[0.12em] uppercase text-[#b5bac0]">
             RHODES CHAIN
           </span>
         </div>
 
-        <div className="grid grid-cols-4 gap-2 pt-1">
+        <div className="knobs">
           <KnobControl
             label="LPF"
             value={fx.lpfCutoffHz}

@@ -14,7 +14,7 @@ export function App() {
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.code !== 'Space') return;
+      if (e.code !== 'Space' || e.repeat) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -36,34 +36,25 @@ export function App() {
   }, []);
 
   return (
-    <div className="min-h-screen bg-[#0e0f11] px-3 py-4 text-[#eceae4] sm:px-6 sm:py-6">
-      <main className="hw-chassis mx-auto flex max-w-6xl flex-col gap-3.5 rounded-xl p-3.5 sm:p-5">
-        <TransportBar />
-
-        <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-12">
-          <div className="lg:col-span-7">
-            <ChordGrid />
-          </div>
-          <div className="lg:col-span-5">
-            <ChordEditor />
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-12">
-          <div className="lg:col-span-8">
-            <FxRack />
-          </div>
-          <div className="lg:col-span-4">
-            <Oscilloscope />
-          </div>
-        </div>
-
-        <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-2 text-[10px] tracking-[0.14em] uppercase text-[#868b94]">
-          <span>SPACE: PLAY / STOP · DBL-CLICK PAD: AUDITION · DRAG KNOBS VERTICALLY</span>
-          <span>2-TRACK MIDI FORMAT 1 // CHORDS + BASS</span>
-        </footer>
-      </main>
-    </div>
+    <main className="console">
+      <i className="screw" />
+      <i className="screw" />
+      <i className="screw" />
+      <i className="screw" />
+      <TransportBar />
+      <Oscilloscope />
+      <ChordEditor />
+      <ChordGrid />
+      <FxRack />
+      <footer>
+        <span>
+          <kbd>SPACE</kbd> Play / Stop
+        </span>
+        <span>Double-click pad to audition</span>
+        <span>Drag knobs vertically · Double-click to reset</span>
+        <b>2-TRACK MIDI &nbsp; / &nbsp; CHORDS + BASS</b>
+      </footer>
+    </main>
   );
 }
 

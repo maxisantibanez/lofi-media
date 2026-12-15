@@ -1,140 +1,126 @@
-import React, { useEffect, useRef } from 'react';
-import { audioEngine } from '../engine/audioEngine';
+import { useEffect, useRef, useState } from 'react';
 import { useLabStore } from '../store/useLabStore';
+import { canvasDisplay, modes, Signal } from './signal';
 
-export const Oscilloscope: React.FC = () => {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const isPlaying = useLabStore((s) => s.isPlaying);
-  const lpfCutoffHz = useLabStore((s) => s.fx.lpfCutoffHz);
-
+export function Oscilloscope() {
+  const screen = useRef<HTMLDivElement>(null);
+  const meter = useRef<HTMLDivElement>(null);
+  const mode = useRef(0);
+  const [view, setView] = useState(0);
+  const playing = useLabStore((s) => s.isPlaying);
+  const symbol = useLabStore((s) => s.slots[s.activeSlotIndex]?.symbol);
   useEffect(() => {
-    const canvas = canvasRef.current;
-    const container = containerRef.current;
-    if (!canvas || !container) return;
-
+    const host = screen.current!;
+    const bar = meter.current!;
+    const signal = new Signal();
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    let display: ReturnType<typeof canvasDisplay>;
+    let frame = 0,
+      last = -Infinity,
+      x = 0,
+      y = 0,
+      disposed = false;
+    const render = (now: number) => {
+      if (document.hidden || !display) return;
+      frame = requestAnimationFrame(render);
+      if (now - last < 15) return;
+      last = now;
+      signal.update(reduced?.matches ? 0 : now * 0.001, mode.current, x, y);
+      display.draw();
+      bar.style.transform = 'scaleX(' + Math.min(1, 0.01 + signal.level) + ')';
+    };
+    const resume = () => {
+      cancelAnimationFrame(frame);
+      if (!document.hidden) frame = requestAnimationFrame(render);
+    };
     const resize = () => {
-      const rect = container.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const width = Math.max(200, Math.floor(rect.width));
-      const height = Math.max(110, Math.floor(rect.height));
-      canvas.width = Math.floor(width * dpr);
-      canvas.height = Math.floor(height * dpr);
-      canvas.style.width = `${width}px`;
-      canvas.style.height = `${height}px`;
-      const ctx = canvas.getContext('2d');
-      if (ctx) {
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      }
+      const w = Math.max(1, host.clientWidth),
+        h = Math.max(1, host.clientHeight);
+      signal.aspect = w / h;
+      display?.resize(w, h);
     };
-
-    resize();
-    const observer =
-      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(resize) : null;
-    observer?.observe(container);
-
-    let rafId = 0;
-    const render = () => {
-      const ctx = canvas.getContext('2d');
-      if (ctx) {
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        const w = canvas.width / dpr;
-        const h = canvas.height / dpr;
-        const midY = h / 2;
-
-        ctx.fillStyle = '#0c0d0f';
-        ctx.fillRect(0, 0, w, h);
-
-        // Hardware graticule grid
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.045)';
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        for (let i = 1; i < 4; i++) {
-          const y = (h / 4) * i;
-          ctx.moveTo(0, y);
-          ctx.lineTo(w, y);
-        }
-        for (let i = 1; i < 8; i++) {
-          const x = (w / 8) * i;
-          ctx.moveTo(x, 0);
-          ctx.lineTo(x, h);
-        }
-        ctx.stroke();
-
-        // Center zero axis
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.09)';
-        ctx.beginPath();
-        ctx.moveTo(0, midY);
-        ctx.lineTo(w, midY);
-        ctx.stroke();
-
-        const samples = audioEngine.getWaveformData();
-
-        ctx.save();
-        ctx.lineWidth = 1.75;
-        ctx.strokeStyle = '#f59e0b';
-        ctx.shadowColor = 'rgba(245, 158, 11, 0.45)';
-        ctx.shadowBlur = 7;
-        ctx.beginPath();
-
-        if (samples && samples.length > 0) {
-          const len = samples.length;
-          for (let i = 0; i < len; i++) {
-            const x = (i / (len - 1)) * w;
-            const amp = Math.max(-1, Math.min(1, samples[i]));
-            const y = midY - amp * (h * 0.42);
-            if (i === 0) {
-              ctx.moveTo(x, y);
-            } else {
-              ctx.lineTo(x, y);
-            }
-          }
-        } else {
-          ctx.strokeStyle = 'rgba(245, 158, 11, 0.35)';
-          ctx.shadowBlur = 0;
-          ctx.moveTo(0, midY);
-          ctx.lineTo(w, midY);
-        }
-
-        ctx.stroke();
-        ctx.restore();
-      }
-
-      rafId = requestAnimationFrame(render);
+    const observer = window.ResizeObserver ? new ResizeObserver(resize) : null;
+    observer?.observe(host);
+    if (!observer) window.addEventListener('resize', resize);
+    const move = (e: PointerEvent) => {
+      if (reduced?.matches) return;
+      const rect = host.getBoundingClientRect();
+      x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      y = ((e.clientY - rect.top) / rect.height) * 2 - 1;
     };
-
-    rafId = requestAnimationFrame(render);
-
+    const center = () => {
+      x = y = 0;
+    };
+    const fallback = () => {
+      if (disposed) return;
+      display?.dispose();
+      const canvas = document.createElement('canvas');
+      host.replaceChildren(canvas);
+      display = canvasDisplay(canvas, signal);
+      resize();
+      resume();
+    };
+    async function start() {
+      const canvas = document.createElement('canvas');
+      const gl = canvas.getContext('webgl2', { alpha: true, antialias: true });
+      if (!gl) return fallback();
+      const { display3d } = await import('./display3d');
+      if (disposed) return;
+      display = display3d(canvas, gl, signal);
+      canvas.addEventListener('webglcontextlost', fallback, { once: true });
+      host.replaceChildren(canvas);
+      resize();
+      resume();
+    }
+    // Defer context creation until StrictMode has finished its setup/cleanup probe.
+    queueMicrotask(() => {
+      if (!disposed) void start().catch(fallback);
+    });
+    host.addEventListener('pointermove', move);
+    host.addEventListener('pointerleave', center);
+    document.addEventListener('visibilitychange', resume);
     return () => {
-      cancelAnimationFrame(rafId);
+      disposed = true;
+      cancelAnimationFrame(frame);
       observer?.disconnect();
+      window.removeEventListener('resize', resize);
+      document.removeEventListener('visibilitychange', resume);
+      host.removeEventListener('pointermove', move);
+      host.removeEventListener('pointerleave', center);
+      host.firstChild?.removeEventListener('webglcontextlost', fallback);
+      display?.dispose();
+      host.replaceChildren();
     };
   }, []);
-
   return (
-    <section className="hw-faceplate flex flex-col justify-between rounded-lg p-3.5">
-      <div className="mb-2.5 flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <span
-            className={`inline-block h-2 w-2 rounded-full transition-colors ${
-              isPlaying ? 'led-glow-amber' : 'bg-[#363a42]'
-            }`}
-          />
-          <span className="text-[11px] font-semibold tracking-[0.16em] uppercase text-[#eceae4]">
-            Scope // Out
-          </span>
-        </div>
-        <span className="text-[10px] tracking-[0.12em] uppercase text-[#868b94] tabular-nums">
-          {isPlaying ? 'SIGNAL ACTIVE' : 'STANDBY'} · LPF {(lpfCutoffHz / 1000).toFixed(1)}k
-        </span>
+    <section className="scope" aria-label="Signal monitor">
+      <div className="screen" ref={screen} />
+      <div className="modes">
+        {modes.map((name, i) => (
+          <button
+            key={name}
+            aria-pressed={view === i}
+            onClick={() => {
+              mode.current = i;
+              setView(i);
+            }}
+          >
+            {name}
+          </button>
+        ))}
       </div>
-
-      <div
-        ref={containerRef}
-        className="hw-well relative h-32 w-full overflow-hidden rounded border border-white/10"
-      >
-        <canvas ref={canvasRef} className="block h-full w-full" />
+      <div className="readout">
+        <span>
+          <i />
+          {playing ? 'Playing  ' + (symbol ?? '') : 'Standby'}
+        </span>
+        <span>
+          OUT{' '}
+          <div className="meter">
+            <div ref={meter} />
+          </div>
+        </span>
       </div>
     </section>
   );
-};
+}

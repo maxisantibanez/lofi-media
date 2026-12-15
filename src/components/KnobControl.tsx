@@ -48,7 +48,7 @@ export const KnobControl: React.FC<KnobControlProps> = ({
   scale = 'linear',
   formatValue,
   onChange,
-  size = 56,
+  size = 96,
 }) => {
   const [dragging, setDragging] = useState(false);
   const dragRef = useRef<{ startY: number; startNorm: number } | null>(null);
@@ -85,7 +85,7 @@ export const KnobControl: React.FC<KnobControlProps> = ({
   const angle = -135 + norm * 270;
   const cx = size / 2;
   const cy = size / 2;
-  const arcRadius = size * 0.41;
+  const arcRadius = size * 0.415;
   const capRadius = size * 0.31;
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -102,7 +102,11 @@ export const KnobControl: React.FC<KnobControlProps> = ({
     if (!dragRef.current) return;
     const deltaY = dragRef.current.startY - e.clientY;
     const sensitivity = e.shiftKey ? 340 : 140;
-    const nextNorm = clamp(dragRef.current.startNorm + deltaY / sensitivity, 0, 1);
+    const nextNorm = clamp(
+      dragRef.current.startNorm + deltaY / sensitivity,
+      0,
+      1,
+    );
     onChange(fromNorm(nextNorm));
   };
 
@@ -139,16 +143,15 @@ export const KnobControl: React.FC<KnobControlProps> = ({
 
   const formatted = formatValue ? formatValue(value) : value.toFixed(0);
   const trackPath = describeArc(cx, cy, arcRadius, -135, 135);
-  const valuePath = norm > 0.005 ? describeArc(cx, cy, arcRadius, -135, angle) : '';
+  const valuePath =
+    norm > 0.005 ? describeArc(cx, cy, arcRadius, -135, angle) : '';
 
   const tipStart = polarToCartesian(cx, cy, capRadius * 0.35, angle);
   const tipEnd = polarToCartesian(cx, cy, capRadius * 0.86, angle);
 
   return (
-    <div className="flex flex-col items-center gap-1.5 select-none">
-      <span className="text-[10px] font-medium tracking-[0.14em] uppercase text-[#868b94]">
-        {label}
-      </span>
+    <div className="dial">
+      <span>{label}</span>
       <div
         role="slider"
         tabIndex={0}
@@ -163,12 +166,24 @@ export const KnobControl: React.FC<KnobControlProps> = ({
         onDoubleClick={() => onChange(defaultValue)}
         onKeyDown={handleKeyDown}
         title="Drag vertically to adjust · Shift for fine · Double-click to reset"
-        className={`relative touch-none cursor-ns-resize rounded-full outline-none transition-shadow focus-visible:ring-1 focus-visible:ring-[#f59e0b]/80 ${
-          dragging ? 'ring-1 ring-[#f59e0b]/45' : ''
-        }`}
-        style={{ width: size, height: size }}
+        aria-valuetext={formatted}
+        className="rotor"
+        data-drag={dragging}
+        style={{ maxWidth: size }}
       >
-        <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
+        <div className="cap" />
+        <svg viewBox={`0 0 ${size} ${size}`}>
+          {Array.from({ length: 37 }, (_, i) => (
+            <path
+              key={i}
+              transform={
+                'rotate(' + (-135 + i * 7.5) + ' ' + cx + ' ' + cy + ')'
+              }
+              d={'M' + cx + ' 1v' + (i % 3 ? 3 : 6)}
+              stroke={i / 36 <= norm ? 'var(--led)' : '#85888b'}
+              strokeWidth={1.4}
+            />
+          ))}
           <path
             d={trackPath}
             fill="none"
@@ -180,39 +195,25 @@ export const KnobControl: React.FC<KnobControlProps> = ({
             <path
               d={valuePath}
               fill="none"
-              stroke={dragging ? '#fb923c' : '#f59e0b'}
+              stroke="var(--led)"
+              className="light"
               strokeWidth={2.5}
               strokeLinecap="round"
             />
           )}
-          <circle
-            cx={cx}
-            cy={cy}
-            r={capRadius}
-            fill="#1f2227"
-            stroke="rgba(255,255,255,0.13)"
-            strokeWidth={1.25}
-          />
-          <circle
-            cx={cx}
-            cy={cy}
-            r={capRadius * 0.72}
-            fill="#17191c"
-          />
           <line
             x1={tipStart.x}
             y1={tipStart.y}
             x2={tipEnd.x}
             y2={tipEnd.y}
             stroke={dragging ? '#fb923c' : '#eceae4'}
-            strokeWidth={2}
+            strokeWidth={3.5}
+            className="light"
             strokeLinecap="round"
           />
         </svg>
       </div>
-      <span className="text-[11px] font-medium text-[#eceae4] tabular-nums">
-        {formatted}
-      </span>
+      <span>{formatted}</span>
     </div>
   );
 };
