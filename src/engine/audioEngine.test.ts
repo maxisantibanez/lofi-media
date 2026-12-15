@@ -1,0 +1,207 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useLabStore } from '../store/useLabStore';
+
+const mockState = vi.hoisted(() => ({
+  limiterThresholds: [] as number[],
+  noiseInstances: [] as Array<{
+    type: string;
+    state: 'started' | 'stopped';
+    start: ReturnType<typeof vi.fn>;
+    stop: ReturnType<typeof vi.fn>;
+    connect: ReturnType<typeof vi.fn>;
+    dispose: ReturnType<typeof vi.fn>;
+  }>,
+  gainInstances: [] as Array<{
+    gain: {
+      value: number;
+      rampTo: ReturnType<typeof vi.fn>;
+      cancelScheduledValues: ReturnType<typeof vi.fn>;
+      setValueAtTime: ReturnType<typeof vi.fn>;
+      linearRampToValueAtTime: ReturnType<typeof vi.fn>;
+      exponentialRampToValueAtTime: ReturnType<typeof vi.fn>;
+    };
+    connect: ReturnType<typeof vi.fn>;
+    dispose: ReturnType<typeof vi.fn>;
+  }>,
+  destinationMock: { id: 'destination' },
+  analyserConnections: [] as unknown[],
+}));
+
+vi.mock('tone', () => {
+  const makeGain = (initial = 0) => {
+    const obj = {
+      gain: {
+        value: initial,
+        rampTo: vi.fn((val: number) => {
+          obj.gain.value = val;
+        }),
+        cancelScheduledValues: vi.fn(),
+        setValueAtTime: vi.fn((val: number) => {
+          obj.gain.value = val;
+        }),
+        linearRampToValueAtTime: vi.fn(),
+        exponentialRampToValueAtTime: vi.fn(),
+      },
+      connect: vi.fn(),
+      dispose: vi.fn(),
+    };
+    mockState.gainInstances.push(obj);
+    return obj;
+  };
+
+  class MockNoise {
+    type: string;
+    state: 'started' | 'stopped' = 'stopped';
+    start = vi.fn(() => {
+      this.state = 'started';
+      return this;
+    });
+    stop = vi.fn(() => {
+      this.state = 'stopped';
+      return this;
+    });
+    connect = vi.fn();
+    dispose = vi.fn();
+    constructor(opts?: { type?: string } | string) {
+      this.type = typeof opts === 'string' ? opts : (opts?.type ?? 'white');
+      mockState.noiseInstances.push(this);
+    }
+  }
+
+  class MockLimiter {
+    connect = vi.fn();
+    dispose = vi.fn();
+    constructor(threshold = -1) {
+      mockState.limiterThresholds.push(threshold);
+    }
+  }
+
+  class MockAnalyser {
+    connect = vi.fn((dest: unknown) => {
+      mockState.analyserConnections.push(dest);
+    });
+    getValue = vi.fn(() => new Float32Array(256));
+    dispose = vi.fn();
+  }
+
+  const makeSimpleNode = () => ({
+    connect: vi.fn(),
+    dispose: vi.fn(),
+    frequency: { rampTo: vi.fn(), value: 1000 },
+    depth: { rampTo: vi.fn(), value: 0 },
+    wet: { rampTo: vi.fn(), value: 0 },
+    ready: Promise.resolve(),
+    volume: { value: 0 },
+    triggerAttackRelease: vi.fn(),
+    triggerRelease: vi.fn(),
+    releaseAll: vi.fn(),
+  });
+
+  const transport = {
+    bpm: { value: 82, rampTo: vi.fn() },
+    position: 0,
+    start: vi.fn(),
+    stop: vi.fn(),
+    clear: vi.fn(),
+    scheduleRepeat: vi.fn(() => 1),
+  };
+
+  return {
+    start: vi.fn(async () => {}),
+    now: vi.fn(() => 10),
+    getTransport: vi.fn(() => transport),
+    getDestination: vi.fn(() => mockState.destinationMock),
+    getDraw: vi.fn(() => ({ schedule: vi.fn((cb: () => void) => cb()) })),
+    FMSynth: class {},
+    PolySynth: vi.fn(() => makeSimpleNode()),
+    MonoSynth: vi.fn(() => makeSimpleNode()),
+    Filter: vi.fn(() => makeSimpleNode()),
+    Vibrato: vi.fn(() => makeSimpleNode()),
+    Reverb: vi.fn(() => makeSimpleNode()),
+    Limiter: MockLimiter,
+    Analyser: MockAnalyser,
+    Noise: MockNoise,
+    Gain: vi.fn((v = 0) => makeGain(v)),
+    Loop: vi.fn(() => ({
+      start: vi.fn(function (this: unknown) {
+        return this;
+      }),
+      dispose: vi.fn(),
+    })),
+  };
+});
+
+import { advanceStepCursor, audioEngine, type StepCursor } from './audioEngine';
+
+describe('audioEngine audit', () => {
+  beforeEach(() => {
+    mockState.limiterThresholds.length = 0;
+    mockState.noiseInstances.length = 0;
+    mockState.gainInstances.length = 0;
+    mockState.analyserConnections.length = 0;
+    useLabStore.getState().loadPreset('late-night-walk');
+  });
+
+  afterEach(() => {
+    audioEngine.dispose();
+  });
+
+  it('schedules mixed pad durations [2, 4, 1, 2] accurately without drift', () => {
+    const durations = [2, 4, 1, 2];
+    let cursor: StepCursor = { slotIndex: 0, beatsElapsed: 0 };
+    const triggers: Array<number | null> = [];
+
+    for (let beat = 0; beat < 10; beat++) {
+      const res = advanceStepCursor(cursor, durations);
+      triggers.push(res.triggerSlotIndex);
+      cursor = res.nextCursor;
+    }
+
+    expect(triggers).toEqual([0, null, 1, null, null, null, 2, 3, null, 0]);
+  });
+
+  it('advances cleanly when active pad duration is shortened live', () => {
+    // Playing pad 0 at beat 2 of 4, then user shortens pad 0 from 4 beats to 2 beats
+    const liveEditedDurations = [2, 4, 4, 4];
+    const res = advanceStepCursor(
+      { slotIndex: 0, beatsElapsed: 2 },
+      liveEditedDurations,
+    );
+
+    expect(res.triggerSlotIndex).toBe(1);
+    expect(res.nextCursor).toEqual({ slotIndex: 1, beatsElapsed: 1 });
+  });
+
+  it('wraps cleanly to slot 0 when the currently playing last pad is removed live', () => {
+    const shortenedSlots = [4, 4, 4, 4];
+    const res = advanceStepCursor(
+      { slotIndex: 4, beatsElapsed: 1 },
+      shortenedSlots,
+    );
+
+    expect(res.triggerSlotIndex).toBe(0);
+    expect(res.nextCursor).toEqual({ slotIndex: 0, beatsElapsed: 1 });
+  });
+
+  it('wires Tone.Limiter(-1) before Destination and completely silences vinyl noises on stop()', async () => {
+    await audioEngine.start();
+
+    expect(mockState.limiterThresholds).toContain(-1);
+    expect(mockState.analyserConnections).toContain(mockState.destinationMock);
+    expect(mockState.noiseInstances).toHaveLength(2);
+    expect(mockState.noiseInstances.every((n) => n.state === 'started')).toBe(true);
+
+    audioEngine.stop();
+
+    for (const noise of mockState.noiseInstances) {
+      expect(noise.stop).toHaveBeenCalled();
+      expect(noise.state).toBe('stopped');
+    }
+
+    for (const gainNode of mockState.gainInstances) {
+      expect(gainNode.gain.cancelScheduledValues).toHaveBeenCalled();
+      expect(gainNode.gain.setValueAtTime).toHaveBeenCalledWith(0, 10);
+      expect(gainNode.gain.value).toBe(0);
+    }
+  });
+});

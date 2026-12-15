@@ -1,0 +1,368 @@
+import { create } from 'zustand';
+import { DEFAULT_FX, DEFAULT_HUMANIZE, PRESETS } from '../data/presets';
+import type {
+  ChordSlot,
+  FxParams,
+  HumanizeParams,
+  Preset,
+  SerializedLabState,
+} from '../types/music';
+
+export const MIN_SLOTS = 4;
+export const MAX_SLOTS = 8;
+export const MIN_BPM = 50;
+export const MAX_BPM = 160;
+
+export interface LabState extends SerializedLabState {
+  readonly selectedSlotId: string;
+  readonly activeSlotIndex: number;
+  readonly isPlaying: boolean;
+
+  setBpm: (bpm: number) => void;
+  setKey: (key: string) => void;
+  setVoiceLeading: (enabled: boolean) => void;
+  loadPreset: (presetId: string) => void;
+  selectSlot: (slotId: string) => void;
+  updateSlot: (slotId: string, patch: Partial<Omit<ChordSlot, 'id'>>) => void;
+  addSlot: () => void;
+  removeSlot: (slotId: string) => void;
+  toggleMuteSlot: (slotId: string) => void;
+  setHumanize: (patch: Partial<HumanizeParams>) => void;
+  setFx: (patch: Partial<FxParams>) => void;
+  reseedHumanize: () => void;
+  setIsPlaying: (playing: boolean) => void;
+  setActiveSlotIndex: (index: number) => void;
+  hydrateFromSerialized: (data: SerializedLabState) => void;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min;
+  return Math.min(max, Math.max(min, value));
+}
+
+function presetToInitialState(preset: Preset): SerializedLabState {
+  return {
+    bpm: preset.bpm,
+    key: preset.key,
+    activePresetId: preset.id,
+    voiceLeading: true,
+    slots: preset.slots.map((s) => ({ ...s })),
+    humanize: { ...DEFAULT_HUMANIZE, ...(preset.humanize ?? {}) },
+    fx: { ...DEFAULT_FX, ...(preset.fx ?? {}) },
+  };
+}
+
+function toBase64Url(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function fromBase64Url(encoded: string): Uint8Array {
+  const padded = encoded.replace(/-/g, '+').replace(/_/g, '/');
+  const padLen = (4 - (padded.length % 4)) % 4;
+  const binary = atob(padded + '='.repeat(padLen));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+export function extractSerializableState(state: SerializedLabState): SerializedLabState {
+  return {
+    bpm: state.bpm,
+    key: state.key,
+    activePresetId: state.activePresetId,
+    voiceLeading: state.voiceLeading,
+    slots: state.slots.map((s) => ({ ...s })),
+    humanize: { ...state.humanize },
+    fx: { ...state.fx },
+  };
+}
+
+export function serializeLabState(state: SerializedLabState): string {
+  const payload = extractSerializableState(state);
+  const json = JSON.stringify(payload);
+  const bytes = new TextEncoder().encode(json);
+  return toBase64Url(bytes);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export function deserializeLabState(encoded: string): SerializedLabState | null {
+  try {
+    if (!encoded || encoded.length > 16384) return null;
+    const bytes = fromBase64Url(encoded);
+    const json = new TextDecoder().decode(bytes);
+    const parsed: unknown = JSON.parse(json);
+    if (!isRecord(parsed)) return null;
+
+    if (
+      typeof parsed.bpm !== 'number' ||
+      typeof parsed.key !== 'string' ||
+      typeof parsed.voiceLeading !== 'boolean' ||
+      !Array.isArray(parsed.slots) ||
+      !isRecord(parsed.humanize) ||
+      !isRecord(parsed.fx)
+    ) {
+      return null;
+    }
+
+    if (parsed.slots.length < MIN_SLOTS || parsed.slots.length > MAX_SLOTS) {
+      return null;
+    }
+
+    const slots: ChordSlot[] = [];
+    for (let i = 0; i < parsed.slots.length; i++) {
+      const rawSlot = parsed.slots[i];
+      if (!isRecord(rawSlot)) return null;
+      if (
+        typeof rawSlot.id !== 'string' ||
+        typeof rawSlot.symbol !== 'string' ||
+        typeof rawSlot.beats !== 'number' ||
+        typeof rawSlot.octaveOffset !== 'number' ||
+        typeof rawSlot.muted !== 'boolean'
+      ) {
+        return null;
+      }
+
+      slots.push({
+        id: rawSlot.id || `slot-${i + 1}`,
+        symbol: rawSlot.symbol.trim() || 'Cmaj7',
+        beats: clamp(rawSlot.beats, 1, 16),
+        octaveOffset: clamp(Math.round(rawSlot.octaveOffset), -1, 1),
+        muted: rawSlot.muted,
+      });
+    }
+
+    const h = parsed.humanize;
+    const fx = parsed.fx;
+    if (
+      typeof h.strumMs !== 'number' ||
+      typeof h.timingJitterMs !== 'number' ||
+      typeof h.swing !== 'number' ||
+      typeof h.velocityVariance !== 'number' ||
+      typeof h.seed !== 'number' ||
+      typeof fx.lpfCutoffHz !== 'number' ||
+      typeof fx.tapeWobble !== 'number' ||
+      typeof fx.vinylNoise !== 'number' ||
+      typeof fx.reverbWet !== 'number'
+    ) {
+      return null;
+    }
+
+    return {
+      bpm: Math.round(clamp(parsed.bpm, MIN_BPM, MAX_BPM)),
+      key: parsed.key.slice(0, 32) || 'C Major',
+      activePresetId:
+        typeof parsed.activePresetId === 'string' ? parsed.activePresetId : null,
+      voiceLeading: parsed.voiceLeading,
+      slots,
+      humanize: {
+        strumMs: clamp(h.strumMs, 0, 30),
+        timingJitterMs: clamp(h.timingJitterMs, 0, 25),
+        swing: clamp(h.swing, 0, 0.5),
+        velocityVariance: clamp(h.velocityVariance, 0, 0.35),
+        seed: Math.round(clamp(h.seed, 1, 999999)),
+      },
+      fx: {
+        lpfCutoffHz: Math.round(clamp(fx.lpfCutoffHz, 400, 12000)),
+        tapeWobble: clamp(fx.tapeWobble, 0, 1),
+        vinylNoise: clamp(fx.vinylNoise, 0, 1),
+        reverbWet: clamp(fx.reverbWet, 0, 1),
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function buildShareUrl(state: SerializedLabState, baseUrl?: string): string {
+  const encoded = serializeLabState(state);
+  const originAndPath =
+    baseUrl ??
+    (typeof window !== 'undefined'
+      ? `${window.location.origin}${window.location.pathname}`
+      : 'http://localhost/');
+  const url = new URL(originAndPath);
+  url.searchParams.set('p', encoded);
+  return url.toString();
+}
+
+const initialPreset = PRESETS[0];
+const initialState = presetToInitialState(initialPreset);
+
+export const useLabStore = create<LabState>((set) => ({
+  ...initialState,
+  selectedSlotId: initialState.slots[0].id,
+  activeSlotIndex: -1,
+  isPlaying: false,
+
+  setBpm: (bpm) =>
+    set({
+      bpm: Math.round(clamp(bpm, MIN_BPM, MAX_BPM)),
+    }),
+
+  setKey: (key) => set({ key }),
+
+  setVoiceLeading: (voiceLeading) => set({ voiceLeading }),
+
+  loadPreset: (presetId) => {
+    const preset = PRESETS.find((p) => p.id === presetId);
+    if (!preset) return;
+    const next = presetToInitialState(preset);
+    set({
+      ...next,
+      selectedSlotId: next.slots[0].id,
+      activeSlotIndex: -1,
+    });
+  },
+
+  selectSlot: (slotId) => set({ selectedSlotId: slotId }),
+
+  updateSlot: (slotId, patch) =>
+    set((state) => ({
+      activePresetId: null,
+      slots: state.slots.map((slot) => {
+        if (slot.id !== slotId) return slot;
+        return {
+          ...slot,
+          ...patch,
+          beats:
+            patch.beats !== undefined ? clamp(patch.beats, 1, 16) : slot.beats,
+          octaveOffset:
+            patch.octaveOffset !== undefined
+              ? clamp(Math.round(patch.octaveOffset), -1, 1)
+              : slot.octaveOffset,
+        };
+      }),
+    })),
+
+  addSlot: () =>
+    set((state) => {
+      if (state.slots.length >= MAX_SLOTS) return state;
+      const existingIds = new Set(state.slots.map((s) => s.id));
+      let counter = state.slots.length + 1;
+      while (existingIds.has(`slot-${counter}`)) {
+        counter += 1;
+      }
+      const last = state.slots[state.slots.length - 1];
+      const newSlot: ChordSlot = {
+        id: `slot-${counter}`,
+        symbol: last?.symbol ?? 'Cmaj7',
+        beats: last?.beats ?? 4,
+        octaveOffset: 0,
+        muted: false,
+      };
+      return {
+        activePresetId: null,
+        slots: [...state.slots, newSlot],
+        selectedSlotId: newSlot.id,
+      };
+    }),
+
+  removeSlot: (slotId) =>
+    set((state) => {
+      if (state.slots.length <= MIN_SLOTS) return state;
+      const nextSlots = state.slots.filter((s) => s.id !== slotId);
+      if (nextSlots.length === state.slots.length) return state;
+      const selectedStillExists = nextSlots.some(
+        (s) => s.id === state.selectedSlotId,
+      );
+      return {
+        activePresetId: null,
+        slots: nextSlots,
+        selectedSlotId: selectedStillExists ? state.selectedSlotId : nextSlots[0].id,
+      };
+    }),
+
+  toggleMuteSlot: (slotId) =>
+    set((state) => ({
+      slots: state.slots.map((s) =>
+        s.id === slotId ? { ...s, muted: !s.muted } : s,
+      ),
+    })),
+
+  setHumanize: (patch) =>
+    set((state) => ({
+      humanize: {
+        ...state.humanize,
+        ...patch,
+        strumMs:
+          patch.strumMs !== undefined
+            ? clamp(patch.strumMs, 0, 30)
+            : state.humanize.strumMs,
+        timingJitterMs:
+          patch.timingJitterMs !== undefined
+            ? clamp(patch.timingJitterMs, 0, 25)
+            : state.humanize.timingJitterMs,
+        swing:
+          patch.swing !== undefined
+            ? clamp(patch.swing, 0, 0.5)
+            : state.humanize.swing,
+        velocityVariance:
+          patch.velocityVariance !== undefined
+            ? clamp(patch.velocityVariance, 0, 0.35)
+            : state.humanize.velocityVariance,
+      },
+    })),
+
+  setFx: (patch) =>
+    set((state) => ({
+      fx: {
+        ...state.fx,
+        ...patch,
+        lpfCutoffHz:
+          patch.lpfCutoffHz !== undefined
+            ? Math.round(clamp(patch.lpfCutoffHz, 400, 12000))
+            : state.fx.lpfCutoffHz,
+        tapeWobble:
+          patch.tapeWobble !== undefined
+            ? clamp(patch.tapeWobble, 0, 1)
+            : state.fx.tapeWobble,
+        vinylNoise:
+          patch.vinylNoise !== undefined
+            ? clamp(patch.vinylNoise, 0, 1)
+            : state.fx.vinylNoise,
+        reverbWet:
+          patch.reverbWet !== undefined
+            ? clamp(patch.reverbWet, 0, 1)
+            : state.fx.reverbWet,
+      },
+    })),
+
+  reseedHumanize: () =>
+    set((state) => ({
+      humanize: {
+        ...state.humanize,
+        seed: Math.floor(1000 + Math.random() * 8999),
+      },
+    })),
+
+  setIsPlaying: (isPlaying) => set({ isPlaying }),
+
+  setActiveSlotIndex: (activeSlotIndex) => set({ activeSlotIndex }),
+
+  hydrateFromSerialized: (data) =>
+    set({
+      ...data,
+      selectedSlotId: data.slots[0]?.id ?? 'slot-1',
+      activeSlotIndex: -1,
+    }),
+}));
+
+export function hydrateStoreFromUrl(): boolean {
+  if (typeof window === 'undefined') return false;
+  const params = new URLSearchParams(window.location.search);
+  const encoded = params.get('p');
+  if (!encoded) return false;
+  const decoded = deserializeLabState(encoded);
+  if (!decoded) return false;
+  useLabStore.getState().hydrateFromSerialized(decoded);
+  return true;
+}
