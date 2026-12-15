@@ -51,6 +51,8 @@ vi.mock('tone', () => {
         exponentialRampToValueAtTime: vi.fn(),
       },
       connect: vi.fn(),
+      chain: vi.fn(),
+      disconnect: vi.fn(),
       dispose: vi.fn(),
     };
     mockState.gainInstances.push(obj);
@@ -77,9 +79,12 @@ vi.mock('tone', () => {
   }
 
   class MockLimiter {
+    threshold = { rampTo: vi.fn(), value: -1 };
     connect = vi.fn();
+    disconnect = vi.fn();
     dispose = vi.fn();
     constructor(threshold = -1) {
+      this.threshold.value = threshold;
       mockState.limiterThresholds.push(threshold);
     }
   }
@@ -95,6 +100,7 @@ vi.mock('tone', () => {
   const makeSimpleNode = () => {
     const node = {
       connect: vi.fn(),
+      disconnect: vi.fn(),
       chain: vi.fn(),
       start: vi.fn(function (this: unknown) {
         return node;
@@ -107,10 +113,18 @@ vi.mock('tone', () => {
       loaded: false,
       dispose: vi.fn(),
       frequency: { rampTo: vi.fn(), value: 1000 },
+      Q: { rampTo: vi.fn(), value: 1 },
+      delayTime: { rampTo: vi.fn(), value: 0.2 },
+      feedback: { rampTo: vi.fn(), value: 0.3 },
+      pan: { rampTo: vi.fn(), value: 0 },
       depth: { rampTo: vi.fn(), value: 0 },
       wet: { rampTo: vi.fn(), value: 0 },
+      curve: null as unknown,
+      decay: 2.8,
+      preDelay: 0.03,
       ready: Promise.resolve(),
       volume: { value: 0 },
+      getValue: vi.fn(() => 0),
       triggerAttack: vi.fn((...args: [unknown, unknown, unknown]) => {
         mockState.bellCalls.triggerAttack.push(args);
       }),
@@ -164,6 +178,14 @@ vi.mock('tone', () => {
     Tremolo: vi.fn(() => makeSimpleNode()),
     Player: vi.fn(() => makeSimpleNode()),
     FeedbackDelay: vi.fn(() => makeSimpleNode()),
+    WaveShaper: vi.fn(() => makeSimpleNode()),
+    Delay: vi.fn(() => makeSimpleNode()),
+    LFO: vi.fn(() => makeSimpleNode()),
+    Panner: vi.fn(() => makeSimpleNode()),
+    Meter: vi.fn(() => makeSimpleNode()),
+    connect: vi.fn(),
+    disconnect: vi.fn(),
+    getContext: vi.fn(() => ({ rawContext: {} })),
     Frequency: vi.fn((midi: number) => ({
       toFrequency: () => 440 * Math.pow(2, (midi - 69) / 12),
     })),

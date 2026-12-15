@@ -6,9 +6,17 @@ import { KnobControl } from './KnobControl';
 export const FxRack: React.FC = () => {
   const humanize = useLabStore((s) => s.humanize);
   const fx = useLabStore((s) => s.fx);
+  const masterChain = useLabStore((s) => s.fxRack.master);
   const setHumanize = useLabStore((s) => s.setHumanize);
   const setFx = useLabStore((s) => s.setFx);
   const reseedHumanize = useLabStore((s) => s.reseedHumanize);
+  const openBusFxRack = useLabStore((s) => s.openBusFxRack);
+
+  const tapePlugin = masterChain.find((i) => i.type === 'tape');
+  const verbPlugin = masterChain.find((i) => i.type === 'lofi-reverb');
+  const tapeState = !tapePlugin ? 'NONE' : tapePlugin.enabled ? 'ON' : 'BYP';
+  const verbState = !verbPlugin ? 'NONE' : verbPlugin.enabled ? 'ON' : 'BYP';
+  const enabledCount = masterChain.filter((i) => i.enabled).length;
 
   return (
     <div className="rack">
@@ -28,6 +36,7 @@ export const FxRack: React.FC = () => {
 
         <div className="knobs">
           <KnobControl
+            size={78}
             label="Strum"
             value={humanize.strumMs}
             min={0}
@@ -38,6 +47,7 @@ export const FxRack: React.FC = () => {
             onChange={(strumMs) => setHumanize({ strumMs })}
           />
           <KnobControl
+            size={78}
             label="Jitter"
             value={humanize.timingJitterMs}
             min={0}
@@ -48,6 +58,7 @@ export const FxRack: React.FC = () => {
             onChange={(timingJitterMs) => setHumanize({ timingJitterMs })}
           />
           <KnobControl
+            size={78}
             label="Swing"
             value={humanize.swing}
             min={0}
@@ -58,6 +69,7 @@ export const FxRack: React.FC = () => {
             onChange={(swing) => setHumanize({ swing })}
           />
           <KnobControl
+            size={78}
             label="Vel Var"
             value={humanize.velocityVariance}
             min={0}
@@ -70,59 +82,84 @@ export const FxRack: React.FC = () => {
         </div>
       </section>
 
-      {/* TAPE & SPACE FX MODULE */}
+      {/* QUICK MASTER FX STRIP */}
       <section className="panel">
         <div className="rail">
-          <h2>Tape &amp; Space</h2>
-          <span className="text-[10px] tracking-[0.12em] uppercase text-[#b5bac0]">
-            RHODES CHAIN
+          <h2>Master FX</h2>
+          <span className="rack-link-meta">
+            {enabledCount}/{masterChain.length} ACTIVE
           </span>
+          <button
+            type="button"
+            className="key"
+            onClick={() => openBusFxRack('master')}
+            title="Open modular FX Rack for Master bus"
+          >
+            FX RACK →
+          </button>
         </div>
 
         <div className="knobs">
-          <KnobControl
-            label="LPF"
-            value={fx.lpfCutoffHz}
-            min={400}
-            max={12000}
-            step={10}
-            defaultValue={DEFAULT_FX.lpfCutoffHz}
-            scale="log"
-            formatValue={(v) =>
-              v >= 1000 ? `${(v / 1000).toFixed(1)}k` : `${Math.round(v)}Hz`
-            }
-            onChange={(lpfCutoffHz) => setFx({ lpfCutoffHz })}
-          />
-          <KnobControl
-            label="Wobble"
-            value={fx.tapeWobble}
-            min={0}
-            max={1}
-            step={0.01}
-            defaultValue={DEFAULT_FX.tapeWobble}
-            formatValue={(v) => `${Math.round(v * 100)}%`}
-            onChange={(tapeWobble) => setFx({ tapeWobble })}
-          />
-          <KnobControl
-            label="Vinyl"
-            value={fx.vinylNoise}
-            min={0}
-            max={1}
-            step={0.01}
-            defaultValue={DEFAULT_FX.vinylNoise}
-            formatValue={(v) => `${Math.round(v * 100)}%`}
-            onChange={(vinylNoise) => setFx({ vinylNoise })}
-          />
-          <KnobControl
-            label="Reverb"
-            value={fx.reverbWet}
-            min={0}
-            max={1}
-            step={0.01}
-            defaultValue={DEFAULT_FX.reverbWet}
-            formatValue={(v) => `${Math.round(v * 100)}%`}
-            onChange={(reverbWet) => setFx({ reverbWet })}
-          />
+          <div className="quick-fx-cell" data-inactive={tapeState !== 'ON'}>
+            <KnobControl
+              size={78}
+              label="LPF"
+              value={fx.lpfCutoffHz}
+              min={400}
+              max={12000}
+              step={10}
+              defaultValue={DEFAULT_FX.lpfCutoffHz}
+              scale="log"
+              formatValue={(v) =>
+                v >= 1000
+                  ? `${(v / 1000).toFixed(1)}k`
+                  : `${Math.round(v)}Hz`
+              }
+              onChange={(lpfCutoffHz) => setFx({ lpfCutoffHz })}
+            />
+            {tapeState !== 'ON' && <i className="quick-fx-tag">{tapeState}</i>}
+          </div>
+          <div className="quick-fx-cell" data-inactive={tapeState !== 'ON'}>
+            <KnobControl
+              size={78}
+              label="Wobble"
+              value={fx.tapeWobble}
+              min={0}
+              max={1}
+              step={0.01}
+              defaultValue={DEFAULT_FX.tapeWobble}
+              formatValue={(v) => `${Math.round(v * 100)}%`}
+              onChange={(tapeWobble) => setFx({ tapeWobble })}
+            />
+            {tapeState !== 'ON' && <i className="quick-fx-tag">{tapeState}</i>}
+          </div>
+          <div className="quick-fx-cell">
+            <KnobControl
+              size={78}
+              label="Vinyl"
+              value={fx.vinylNoise}
+              min={0}
+              max={1}
+              step={0.01}
+              defaultValue={DEFAULT_FX.vinylNoise}
+              formatValue={(v) => `${Math.round(v * 100)}%`}
+              onChange={(vinylNoise) => setFx({ vinylNoise })}
+            />
+          </div>
+          <div className="quick-fx-cell" data-inactive={verbState !== 'ON'}>
+            <KnobControl
+              size={78}
+              label="Reverb"
+              value={fx.reverbWet}
+              min={0}
+              max={1}
+              step={0.01}
+              defaultValue={DEFAULT_FX.reverbWet}
+              formatValue={(v) => `${Math.round(v * 100)}%`}
+              onChange={(reverbWet) => setFx({ reverbWet })}
+            />
+            {verbState !== 'ON' && <i className="quick-fx-tag">{verbState}</i>}
+          </div>
         </div>
       </section>
     </div>

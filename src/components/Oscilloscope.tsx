@@ -2,10 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import { useLabStore } from '../store/useLabStore';
 import { canvasDisplay, modes, Signal } from './signal';
 
-export function Oscilloscope() {
+export function Oscilloscope({ active = true }: { active?: boolean }) {
   const screen = useRef<HTMLDivElement>(null);
   const meter = useRef<HTMLDivElement>(null);
   const mode = useRef(0);
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const syncPlaybackRef = useRef<(() => void) | null>(null);
   const [view, setView] = useState(0);
   const playing = useLabStore((s) => s.isPlaying);
   const symbol = useLabStore((s) => s.slots[s.activeSlotIndex]?.symbol);
@@ -21,7 +24,10 @@ export function Oscilloscope() {
       y = 0,
       disposed = false;
     const render = (now: number) => {
-      if (document.hidden || !display) return;
+      if (document.hidden || !activeRef.current || !display) {
+        frame = 0;
+        return;
+      }
       frame = requestAnimationFrame(render);
       if (now - last < 15) return;
       last = now;
@@ -31,13 +37,27 @@ export function Oscilloscope() {
     };
     const resume = () => {
       cancelAnimationFrame(frame);
-      if (!document.hidden) frame = requestAnimationFrame(render);
+      frame = 0;
+      if (!document.hidden && activeRef.current && display) {
+        frame = requestAnimationFrame(render);
+      }
     };
     const resize = () => {
-      const w = Math.max(1, host.clientWidth),
-        h = Math.max(1, host.clientHeight);
+      if (!activeRef.current) return;
+      const w = host.clientWidth,
+        h = host.clientHeight;
+      if (w <= 0 || h <= 0) return;
       signal.aspect = w / h;
       display?.resize(w, h);
+    };
+    syncPlaybackRef.current = () => {
+      if (activeRef.current) {
+        resize();
+        resume();
+      } else {
+        cancelAnimationFrame(frame);
+        frame = 0;
+      }
     };
     const observer = window.ResizeObserver ? new ResizeObserver(resize) : null;
     observer?.observe(host);
@@ -85,6 +105,7 @@ export function Oscilloscope() {
     document.addEventListener('visibilitychange', resume);
     return () => {
       disposed = true;
+      syncPlaybackRef.current = null;
       cancelAnimationFrame(frame);
       observer?.disconnect();
       window.removeEventListener('resize', resize);
@@ -96,8 +117,18 @@ export function Oscilloscope() {
       host.replaceChildren();
     };
   }, []);
+
+  useEffect(() => {
+    activeRef.current = active;
+    syncPlaybackRef.current?.();
+  }, [active]);
+
   return (
-    <section className="scope" aria-label="Signal monitor">
+    <section
+      className={active ? 'scope' : 'scope scope-hidden'}
+      data-paused={String(!active)}
+      aria-label="Signal monitor"
+    >
       <div className="screen" ref={screen} />
       <div className="modes">
         {modes.map((name, i) => (

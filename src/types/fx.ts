@@ -1,0 +1,74 @@
+export const FX_BUS_IDS = [
+  'chords',
+  'bass',
+  'melody',
+  'drums',
+  'master',
+] as const;
+
+export type FxBusId = (typeof FX_BUS_IDS)[number];
+
+export const FX_CATEGORIES = [
+  'LO-FI TEXTURE',
+  'DYNAMICS',
+  'FILTER & TONE',
+  'MOD & SPACE',
+  'MASTER',
+] as const;
+
+export type FxCategory = (typeof FX_CATEGORIES)[number];
+
+export type FxPluginType =
+  | 'tape'
+  | 'bitcrusher'
+  | 'saturator'
+  | 'dj-filter'
+  | 'sidechain'
+  | 'tape-delay'
+  | 'lofi-reverb'
+  | 'soft-clipper';
+
+export type FxParamKind = 'knob' | 'select';
+
+export interface FxParamOption {
+  readonly value: number;
+  readonly label: string;
+}
+
+export interface FxParamDef {
+  readonly key: string;
+  readonly label: string;
+  readonly kind?: FxParamKind;
+  readonly min: number;
+  readonly max: number;
+  readonly step: number;
+  readonly defaultValue: number;
+  readonly scale?: 'linear' | 'log';
+  readonly bipolar?: boolean;
+  readonly large?: boolean;
+  readonly options?: readonly FxParamOption[];
+  readonly format: (value: number) => string;
+}
+
+export interface FxInstance {
+  readonly id: string;
+  readonly type: FxPluginType;
+  readonly enabled: boolean;
+  readonly params: Readonly<Record<string, number>>;
+}
+
+export type FxRackState = Record<FxBusId, readonly FxInstance[]>;
+
+export interface FxPluginMeta {
+  readonly type: FxPluginType;
+  readonly name: string;
+  readonly shortName: string;
+  readonly category: FxCategory;
+  readonly tagline: string;
+  readonly params: readonly FxParamDef[];
+  readonly defaultParams: Readonly<Record<string, number>>;
+}
+
+export type StudioView = 'perform' | 'synth' | 'fx' | 'mix';
+export type PerformDeckMode = 'Chords' | 'Melody' | 'Drums';
+export type SynthTrackId = 'chords' | 'melody' | 'bass';

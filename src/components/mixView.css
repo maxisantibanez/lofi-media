@@ -1,0 +1,353 @@
+.mix-console {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px 16px;
+}
+
+.mix-console-sub {
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  color: var(--ink);
+}
+
+.mix-strips-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(195px, 1.06fr);
+  gap: 12px;
+}
+
+.channel-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 12px;
+  border-radius: 10px;
+  border: 1px solid #101114;
+  background: linear-gradient(170deg, #2d3036, #1f2126);
+  box-shadow:
+    inset 0 1px #fff2,
+    0 5px 14px #0007;
+  min-width: 0;
+}
+
+.channel-strip-master {
+  border-color: #2f4b4a;
+  background: linear-gradient(170deg, #262f33, #192023);
+  --led: #84dfcf;
+}
+
+.channel-strip[data-silenced='true'] .strip-fader-bay {
+  opacity: 0.52;
+}
+
+.strip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--hair);
+}
+
+.strip-head h3 {
+  font: 700 13px Space;
+  letter-spacing: 0.08em;
+  color: var(--paper);
+}
+
+.strip-head small {
+  font-size: 9px;
+}
+
+.strip-midi-btn {
+  height: 24px !important;
+  padding: 0 8px !important;
+  font-size: 9.5px !important;
+}
+
+.strip-midi-btn[aria-pressed='true'] {
+  color: var(--led);
+}
+
+.strip-live-tag {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  padding: 3px 6px;
+  border-radius: 4px;
+  background: #14161a;
+  color: var(--ink);
+  border: 1px solid #2b2e35;
+}
+
+.strip-live-tag.cyan {
+  color: #84dfcf;
+  border-color: #3b6360;
+}
+
+.strip-inserts {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
+  height: 36px;
+  padding: 4px 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.strip-inserts::-webkit-scrollbar {
+  display: none;
+}
+
+.strip-fx-pill,
+.strip-fx-add {
+  flex-shrink: 0;
+  white-space: nowrap;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 3px;
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+.strip-fx-pill {
+  background: #2f333a;
+  border: 1px solid #59606c;
+  color: var(--led);
+}
+
+.strip-fx-pill[data-enabled='false'] {
+  color: #7b8089;
+  border-color: #2f3238;
+  text-decoration: line-through;
+}
+
+.strip-fx-add {
+  background: #181a1e;
+  border: 1px dashed #4a4f59;
+  color: var(--ink);
+}
+
+.strip-pan-row {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  height: 76px;
+}
+
+.strip-pan-row .dial > span:first-child {
+  font-size: 8.5px;
+}
+
+.strip-pan-row .dial > span:last-child {
+  font-size: 10px;
+}
+
+.strip-master-badge {
+  flex-direction: column;
+  gap: 3px;
+  text-align: center;
+}
+
+.strip-master-badge strong {
+  font: 700 13px Jet;
+  color: #84dfcf;
+}
+
+.strip-ms-row {
+  display: flex;
+  gap: 6px;
+}
+
+.strip-ms-btn {
+  flex: 1;
+  height: 26px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  border: 1px solid #121316;
+  background: linear-gradient(#41444b, #2c2e33);
+  box-shadow: var(--ridge);
+  color: var(--ink);
+}
+
+.strip-ms-btn.mute[aria-pressed='true'] {
+  background: linear-gradient(#9b332c, #5d1b17);
+  color: #ffdcd8;
+  border-color: #df5448;
+}
+
+.strip-ms-btn.solo[aria-pressed='true'] {
+  background: linear-gradient(#e09134, #9c5812);
+  color: #fff3dd;
+  border-color: #ffbe66;
+}
+
+/* Fader & Level Meter Bay */
+.strip-fader-bay {
+  flex: 1;
+  min-height: 170px;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  gap: 14px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #111316;
+  border: 1px solid #0c0d10;
+  box-shadow: var(--groove);
+}
+
+.fader-track {
+  position: relative;
+  width: 44px;
+  height: 100%;
+  cursor: ns-resize;
+  touch-action: none;
+  user-select: none;
+  display: flex;
+  justify-content: center;
+}
+
+.fader-ticks {
+  position: absolute;
+  inset: 8px 2px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  pointer-events: none;
+}
+
+.fader-ticks i {
+  display: block;
+  width: 100%;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.fader-slot {
+  position: relative;
+  width: 6px;
+  height: 100%;
+  border-radius: 99px;
+  background: #08090b;
+  box-shadow: inset 0 1px 3px #000;
+  overflow: hidden;
+  display: flex;
+  align-items: flex-end;
+}
+
+.fader-fill {
+  width: 100%;
+  background: linear-gradient(to top, #ff7e31, #ffc17a);
+}
+
+.fader-track.accent-cyan .fader-fill {
+  background: linear-gradient(to top, #449b91, #84dfcf);
+}
+
+.fader-cap {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 34px;
+  height: 24px;
+  border-radius: 4px;
+  background: linear-gradient(#6a6e77, #32353b 48%, #52565e 52%, #292b30);
+  border: 1px solid #0a0b0d;
+  box-shadow:
+    inset 0 1px #ffffff55,
+    0 3px 6px #000c;
+  display: grid;
+  place-items: center;
+  pointer-events: auto;
+}
+
+.fader-cap span {
+  width: 24px;
+  height: 2px;
+  background: #ffb273;
+  box-shadow: 0 0 6px #ff9048;
+}
+
+.fader-track.accent-cyan .fader-cap span {
+  background: #92efe2;
+  box-shadow: 0 0 6px #84dfcf;
+}
+
+.strip-meter-well {
+  width: 12px;
+  height: 100%;
+  border-radius: 3px;
+  background: #0a0b0d;
+  padding: 2px;
+  display: flex;
+  align-items: flex-end;
+  mask-image: repeating-linear-gradient(
+    to top,
+    #000 0 4px,
+    transparent 4px 6px
+  );
+}
+
+.strip-meter-bar {
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(to top, #49d17d 0%, #ffb647 72%, #ff574d 94%);
+  transform-origin: bottom;
+  transform: scaleY(0.02);
+}
+
+.strip-meter-bar.cyan {
+  background: linear-gradient(to top, #52c7b8 0%, #89ebe0 72%, #ff7654 96%);
+}
+
+.strip-readout {
+  text-align: center;
+  padding: 4px 6px;
+  border-radius: 5px;
+  background: #121417;
+  border: 1px solid #262930;
+}
+
+.strip-readout strong {
+  font: 600 11px Jet;
+  color: var(--led);
+}
+
+@media (max-width: 930px) {
+  .mix-strips-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .channel-strip-master {
+    grid-column: 1 / -1;
+  }
+  .strip-fader-bay {
+    min-height: 150px;
+  }
+}
+
+@media (max-width: 680px) {
+  .mix-console {
+    padding: 10px;
+  }
+  .mix-console-sub {
+    display: none;
+  }
+  .mix-strips-grid {
+    display: flex;
+    overflow-x: auto;
+    gap: 10px;
+    padding-bottom: 6px;
+  }
+  .channel-strip {
+    flex: 0 0 156px;
+  }
+}

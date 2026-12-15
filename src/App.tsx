@@ -2,12 +2,18 @@ import { useEffect } from 'react';
 import { Deck, MidiLabel } from './components/Deck';
 import { FxRack } from './components/FxRack';
 import { KeyboardPlayController } from './components/KeyboardPlayController';
+import { MixView } from './components/MixView';
 import { Oscilloscope } from './components/Oscilloscope';
+import { SynthView } from './components/SynthView';
 import { TransportBar } from './components/TransportBar';
+import { ViewBar } from './components/ViewBar';
+import { FxRackView } from './components/fx/FxRackView';
 import { audioEngine } from './engine/audioEngine';
-import { hydrateStoreFromUrl } from './store/useLabStore';
+import { hydrateStoreFromUrl, useLabStore } from './store/useLabStore';
 
 export function App() {
+  const activeView = useLabStore((s) => s.activeView);
+
   useEffect(() => {
     hydrateStoreFromUrl();
   }, []);
@@ -43,9 +49,17 @@ export function App() {
       <i className="screw" />
       <KeyboardPlayController />
       <TransportBar />
-      <Oscilloscope />
-      <Deck />
-      <FxRack />
+      <ViewBar />
+      <Oscilloscope active={activeView === 'perform'} />
+      {activeView === 'perform' && (
+        <>
+          <Deck />
+          <FxRack />
+        </>
+      )}
+      {activeView === 'synth' && <SynthView />}
+      {activeView === 'fx' && <FxRackView />}
+      {activeView === 'mix' && <MixView />}
       <footer>
         <span>
           <kbd>SPACE</kbd> Play / Stop

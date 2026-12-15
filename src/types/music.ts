@@ -1,3 +1,5 @@
+import type { FxRackState } from './fx';
+
 export interface ChordSlot {
   readonly id: string;
   readonly symbol: string;
@@ -85,12 +87,24 @@ export interface Drums {
 }
 export const tracks = ['chords', 'bass', 'melody', 'drums'] as const;
 export type Track = (typeof tracks)[number];
-export type Mixer = Record<Track, { volume: number; muted: boolean }>;
+export interface ChannelStripMix {
+  volume: number;
+  muted: boolean;
+  pan: number;
+  solo: boolean;
+}
+export interface MasterMix {
+  volume: number;
+  muted: boolean;
+}
+export type Mixer = Record<Track, ChannelStripMix>;
 
 export interface SerializedLabState {
   readonly melody: Melody;
   readonly drums: Drums;
   readonly mix: Mixer;
+  readonly masterMix: MasterMix;
+  readonly fxRack: FxRackState;
   readonly bpm: number;
   readonly key: string;
   readonly activePresetId: string | null;

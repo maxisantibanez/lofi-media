@@ -424,7 +424,7 @@
 }
 @media (min-width: 931px) {
   .bank {
-    min-height: 142px;
+    min-height: 132px;
   }
   .bank:has(.pad:nth-child(5)) {
     grid-template-columns: repeat(8, minmax(0, 1fr));

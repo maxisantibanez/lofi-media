@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
+  MAX_FX_PER_BUS,
   MAX_SLOTS,
   MIN_SLOTS,
   buildShareUrl,
@@ -165,5 +166,112 @@ describe('useLabStore', () => {
       .replace(/=+$/g, '');
     const legacyRestored = deserializeLabState(legacyEncoded);
     expect(legacyRestored?.melody.instrument).toBe('lofi-bell');
+  });
+
+  it('manages per-bus FX chains, bypass/reorder, Master quick-FX sync, pan/solo, and legacy URLs', () => {
+    const store = useLabStore.getState();
+
+    // Default master chain starts with tape, lofi-reverb, soft-clipper
+    expect(useLabStore.getState().fxRack.master.map((f) => f.type)).toEqual([
+      'tape',
+      'lofi-reverb',
+      'soft-clipper',
+    ]);
+    expect(useLabStore.getState().fxRack.chords).toEqual([]);
+
+    // Add, clamp param, reorder, toggle, remove on chords bus
+    store.addFx('chords', 'bitcrusher');
+    store.addFx('chords', 'dj-filter');
+    store.addFx('chords', 'sidechain');
+    let chain = useLabStore.getState().fxRack.chords;
+    expect(chain.map((f) => f.type)).toEqual([
+      'bitcrusher',
+      'dj-filter',
+      'sidechain',
+    ]);
+
+    store.updateFxParam('chords', chain[0].id, 'bitDepth', 2); // clamps to 4
+    expect(useLabStore.getState().fxRack.chords[0].params.bitDepth).toBe(4);
+
+    store.moveFx('chords', chain[2].id, -1);
+    expect(useLabStore.getState().fxRack.chords.map((f) => f.type)).toEqual([
+      'bitcrusher',
+      'sidechain',
+      'dj-filter',
+    ]);
+
+    store.toggleFx('chords', chain[1].id);
+    expect(useLabStore.getState().fxRack.chords[2].enabled).toBe(false);
+
+    store.removeFx('chords', chain[0].id);
+    expect(useLabStore.getState().fxRack.chords.map((f) => f.type)).toEqual([
+      'sidechain',
+      'dj-filter',
+    ]);
+
+    // Enforce MAX_FX_PER_BUS limit
+    for (let i = 0; i < 15; i++) store.addFx('bass', 'tape');
+    expect(useLabStore.getState().fxRack.bass).toHaveLength(MAX_FX_PER_BUS);
+
+    // Quick FX <-> Master Rack bidirectional sync
+    store.setFx({ lpfCutoffHz: 1950, tapeWobble: 0.48, reverbWet: 0.62 });
+    const masterAfterQuick = useLabStore.getState().fxRack.master;
+    expect(masterAfterQuick[0].params.tone).toBe(1950);
+    expect(masterAfterQuick[0].params.wow).toBe(0.48);
+    expect(masterAfterQuick[1].params.mix).toBe(0.62);
+
+    store.updateFxParam('master', masterAfterQuick[0].id, 'tone', 5200);
+    expect(useLabStore.getState().fx.lpfCutoffHz).toBe(5200);
+
+    // View jump + mixer pan/solo + master volume clamping
+    store.openBusFxRack('melody');
+    expect(useLabStore.getState().activeView).toBe('fx');
+    expect(useLabStore.getState().selectedFxBus).toBe('melody');
+
+    store.setMix('melody', { pan: -1.8, solo: true });
+    expect(useLabStore.getState().mix.melody.pan).toBe(-1);
+    expect(useLabStore.getState().mix.melody.solo).toBe(true);
+    store.setMasterMix({ volume: 1.5, muted: true });
+    expect(useLabStore.getState().masterMix).toEqual({
+      volume: 1.25,
+      muted: true,
+    });
+
+    // Share URL round-trip preserves multi-bus fxRack & mixer
+    const snapshot = extractSerializableState(useLabStore.getState());
+    const restored = deserializeLabState(serializeLabState(snapshot));
+    expect(restored).toEqual(snapshot);
+
+    // Legacy ?p= payloads without fxRack, masterMix, pan, or solo fall back cleanly
+    const legacySnapshot = JSON.stringify(snapshot, (k, v) =>
+      ['fxRack', 'masterMix', 'pan', 'solo'].includes(k) ? undefined : v,
+    );
+    const bytes = new TextEncoder().encode(legacySnapshot);
+    let bin = '';
+    for (const b of bytes) bin += String.fromCharCode(b);
+    const legacyParam = btoa(bin)
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/g, '');
+    const legacyDecoded = deserializeLabState(legacyParam);
+    expect(legacyDecoded?.masterMix).toEqual({ volume: 1, muted: false });
+    expect(legacyDecoded?.mix.melody.pan).toBe(0);
+    expect(legacyDecoded?.mix.melody.solo).toBe(false);
+    expect(legacyDecoded?.fxRack.master.map((f) => f.type)).toEqual([
+      'tape',
+      'lofi-reverb',
+      'soft-clipper',
+    ]);
+    expect(legacyDecoded?.fxRack.chords).toEqual([]);
+
+    // Reset bus clears track bus & restores master defaults
+    store.resetFxRack('chords');
+    expect(useLabStore.getState().fxRack.chords).toEqual([]);
+    store.resetFxRack('master');
+    expect(useLabStore.getState().fxRack.master.map((f) => f.type)).toEqual([
+      'tape',
+      'lofi-reverb',
+      'soft-clipper',
+    ]);
   });
 });

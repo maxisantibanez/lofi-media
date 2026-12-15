@@ -8,6 +8,7 @@ export interface KnobControlProps {
   step?: number;
   defaultValue: number;
   scale?: 'linear' | 'log';
+  bipolar?: boolean;
   formatValue?: (value: number) => string;
   onChange: (value: number) => void;
   size?: number;
@@ -35,7 +36,8 @@ function describeArc(
   const start = polarToCartesian(cx, cy, r, startAngle);
   const end = polarToCartesian(cx, cy, r, endAngle);
   const largeArcFlag = Math.abs(endAngle - startAngle) > 180 ? 1 : 0;
-  return `M ${start.x.toFixed(2)} ${start.y.toFixed(2)} A ${r} ${r} 0 ${largeArcFlag} 1 ${end.x.toFixed(2)} ${end.y.toFixed(2)}`;
+  const sweepFlag = endAngle >= startAngle ? 1 : 0;
+  return `M ${start.x.toFixed(2)} ${start.y.toFixed(2)} A ${r} ${r} 0 ${largeArcFlag} ${sweepFlag} ${end.x.toFixed(2)} ${end.y.toFixed(2)}`;
 }
 
 export const KnobControl: React.FC<KnobControlProps> = ({
@@ -46,6 +48,7 @@ export const KnobControl: React.FC<KnobControlProps> = ({
   step,
   defaultValue,
   scale = 'linear',
+  bipolar = false,
   formatValue,
   onChange,
   size = 96,
@@ -143,8 +146,13 @@ export const KnobControl: React.FC<KnobControlProps> = ({
 
   const formatted = formatValue ? formatValue(value) : value.toFixed(0);
   const trackPath = describeArc(cx, cy, arcRadius, -135, 135);
-  const valuePath =
-    norm > 0.005 ? describeArc(cx, cy, arcRadius, -135, angle) : '';
+  const valuePath = bipolar
+    ? Math.abs(norm - 0.5) > 0.01
+      ? describeArc(cx, cy, arcRadius, 0, angle)
+      : ''
+    : norm > 0.005
+      ? describeArc(cx, cy, arcRadius, -135, angle)
+      : '';
 
   const tipStart = polarToCartesian(cx, cy, capRadius * 0.35, angle);
   const tipEnd = polarToCartesian(cx, cy, capRadius * 0.86, angle);
@@ -173,17 +181,25 @@ export const KnobControl: React.FC<KnobControlProps> = ({
       >
         <div className="cap" />
         <svg viewBox={`0 0 ${size} ${size}`}>
-          {Array.from({ length: 37 }, (_, i) => (
-            <path
-              key={i}
-              transform={
-                'rotate(' + (-135 + i * 7.5) + ' ' + cx + ' ' + cy + ')'
-              }
-              d={'M' + cx + ' 1v' + (i % 3 ? 3 : 6)}
-              stroke={i / 36 <= norm ? 'var(--led)' : '#85888b'}
-              strokeWidth={1.4}
-            />
-          ))}
+          {Array.from({ length: 37 }, (_, i) => {
+            const tickPos = i / 36;
+            const lit = bipolar
+              ? (norm >= 0.5 && i >= 18 && tickPos <= norm + 0.005) ||
+                (norm < 0.5 && i <= 18 && tickPos >= norm - 0.005) ||
+                i === 18
+              : tickPos <= norm;
+            return (
+              <path
+                key={i}
+                transform={
+                  'rotate(' + (-135 + i * 7.5) + ' ' + cx + ' ' + cy + ')'
+                }
+                d={'M' + cx + ' 1v' + (i % 3 ? 3 : 6)}
+                stroke={lit ? 'var(--led)' : '#85888b'}
+                strokeWidth={1.4}
+              />
+            );
+          })}
           <path
             d={trackPath}
             fill="none"

@@ -1,22 +1,25 @@
 import * as Tone from 'tone';
 import { useLabStore } from '../store/useLabStore';
+import type { FxBusId } from '../types/fx';
 import {
   channels,
   tracks,
   type Channel,
-  type FxParams,
+  type MasterMix,
   type MelodyInstrumentId,
   type Mixer,
   type Track,
 } from '../types/music';
 import { DustyKit } from './dustyKit';
 import { drumOffset } from './drumEngine';
+import { clamp, setGainAt } from './fx/dspUtils';
+import { FxChainEngine } from './fx/fxChainEngine';
+import { humanizeChord } from './humanizer';
+import { melodyPhrase, noteLength } from './melodyEngine';
 import {
   createMelodyInstrument,
   type MelodyVoiceRig,
 } from './melodyInstruments';
-import { melodyPhrase, noteLength } from './melodyEngine';
-import { humanizeChord } from './humanizer';
 import { resolveProgression } from './voiceLeading';
 
 export interface StepCursor {
@@ -74,6 +77,12 @@ export function advanceStepCursor(
 
 class AudioEngine {
   private buses = new Map<Track, Tone.Gain>();
+  private faders = new Map<Track, Tone.Gain>();
+  private panners = new Map<Track, Tone.Panner>();
+  private meters = new Map<FxBusId, Tone.Meter>();
+  private fxEngine: FxChainEngine | null = null;
+  private masterGain: Tone.Gain | null = null;
+
   private kit?: DustyKit;
   private kitGeneration = 0;
   private melodyRig?: MelodyVoiceRig;
@@ -82,11 +91,20 @@ class AudioEngine {
   private liveHeldNotes = new Set<string>();
   private pendingLiveReleases = new Set<string>();
 
-  private syncMix(mix: Mixer) {
-    for (const [track, bus] of this.buses) {
-      const { volume, muted } = mix[track];
-      bus.gain.rampTo(muted ? 0 : volume, 0.04);
+  private syncMix(mix: Mixer, masterMix: MasterMix) {
+    const anySolo = tracks.some((t) => mix[t].solo);
+    for (const track of tracks) {
+      const fader = this.faders.get(track);
+      const panner = this.panners.get(track);
+      const strip = mix[track];
+      const audible = !strip.muted && (!anySolo || strip.solo);
+      fader?.gain.rampTo(audible ? strip.volume : 0, 0.04);
+      panner?.pan.rampTo(strip.pan, 0.04);
     }
+    this.masterGain?.gain.rampTo(
+      masterMix.muted ? 0 : masterMix.volume,
+      0.04,
+    );
   }
 
   private ensureMelodyRig(instrument?: MelodyInstrumentId) {
@@ -103,7 +121,8 @@ class AudioEngine {
     }
 
     this.melodyRig = createMelodyInstrument(targetId, melodyBus);
-    this.syncMix(useLabStore.getState().mix);
+    const { mix, masterMix } = useLabStore.getState();
+    this.syncMix(mix, masterMix);
   }
 
   private prepareVoices() {
@@ -132,9 +151,6 @@ class AudioEngine {
 
   private rhodes: Tone.PolySynth<Tone.FMSynth> | null = null;
   private bass: Tone.MonoSynth | null = null;
-  private lpf: Tone.Filter | null = null;
-  private vibrato: Tone.Vibrato | null = null;
-  private reverb: Tone.Reverb | null = null;
   private limiter: Tone.Limiter | null = null;
   private analyser: Tone.Analyser | null = null;
 
@@ -169,7 +185,7 @@ class AudioEngine {
   private async initializeInternal(): Promise<void> {
     await Tone.start();
 
-    const { bpm, fx } = useLabStore.getState();
+    const { bpm, fxRack } = useLabStore.getState();
 
     this.rhodes = new Tone.PolySynth({
       maxPolyphony: 12,
@@ -219,40 +235,43 @@ class AudioEngine {
     });
     this.bass.volume.value = -8;
 
-    this.lpf = new Tone.Filter({
-      type: 'lowpass',
-      frequency: fx.lpfCutoffHz,
-      Q: 1.1,
-      rolloff: -12,
-    });
-
-    this.vibrato = new Tone.Vibrato({
-      frequency: 1.8,
-      depth: fx.tapeWobble * 0.22,
-      wet: 1,
-    });
-
-    this.reverb = new Tone.Reverb({
-      decay: 2.8,
-      preDelay: 0.03,
-      wet: fx.reverbWet,
-    });
-
+    this.fxEngine = new FxChainEngine();
+    this.masterGain = new Tone.Gain(0);
     this.limiter = new Tone.Limiter(-1);
     this.analyser = new Tone.Analyser('waveform', 256);
 
+    const masterInput = this.fxEngine.getBusInput('master');
     for (const track of tracks) {
-      const bus = new Tone.Gain(0);
-      bus.connect(track === 'drums' ? this.limiter : this.lpf);
-      this.buses.set(track, bus);
+      const busInput = this.fxEngine.getBusInput(track);
+      const busOutput = this.fxEngine.getBusOutput(track);
+      const panner = new Tone.Panner(0);
+      const fader = new Tone.Gain(0);
+      const meter = new Tone.Meter({ normalRange: true, smoothing: 0.75 });
+
+      busOutput.connect(panner);
+      panner.connect(fader);
+      fader.connect(masterInput);
+      fader.connect(meter);
+
+      this.buses.set(track, busInput);
+      this.panners.set(track, panner);
+      this.faders.set(track, fader);
+      this.meters.set(track, meter);
     }
+
+    const masterMeter = new Tone.Meter({ normalRange: true, smoothing: 0.75 });
+    this.meters.set('master', masterMeter);
+
     this.rhodes.connect(this.buses.get('chords')!);
     this.bass.connect(this.buses.get('bass')!);
-    this.lpf.connect(this.vibrato);
-    this.vibrato.connect(this.reverb);
-    this.reverb.connect(this.limiter);
+
+    this.fxEngine.getBusOutput('master').connect(this.masterGain);
+    this.masterGain.connect(this.limiter);
     this.limiter.connect(this.analyser);
+    this.limiter.connect(masterMeter);
     this.analyser.connect(Tone.getDestination());
+
+    this.fxEngine.syncAll(fxRack, bpm);
 
     // Procedural vinyl floor: started only during active playback
     this.vinylNoise = new Tone.Noise({
@@ -343,6 +362,8 @@ class AudioEngine {
         }
       }, time);
 
+      this.fxEngine?.notifyTransportStep(step, time, state.bpm);
+
       if (state.drums.enabled) {
         for (const ch of channels) {
           if (state.drums.pattern[ch][step] === '1')
@@ -402,7 +423,12 @@ class AudioEngine {
       )
         progression = resolve();
       if (!this.initialized) return;
-      if (state.mix !== prevState.mix) this.syncMix(state.mix);
+      if (
+        state.mix !== prevState.mix ||
+        state.masterMix !== prevState.masterMix
+      ) {
+        this.syncMix(state.mix, state.masterMix);
+      }
       if (
         state.melody.enabled !== prevState.melody.enabled ||
         state.drums.enabled !== prevState.drums.enabled
@@ -420,31 +446,28 @@ class AudioEngine {
       if (state.bpm !== prevState.bpm) {
         Tone.getTransport().bpm.rampTo(state.bpm, 0.05);
       }
-      if (state.fx !== prevState.fx) {
-        this.applyFxParams(state.fx, state.isPlaying);
+      if (
+        state.fxRack !== prevState.fxRack ||
+        state.bpm !== prevState.bpm
+      ) {
+        this.fxEngine?.syncAll(state.fxRack, state.bpm);
       }
-      if (state.isPlaying !== prevState.isPlaying) {
+      if (
+        state.fx.vinylNoise !== prevState.fx.vinylNoise ||
+        state.isPlaying !== prevState.isPlaying
+      ) {
         this.applyVinylGain(state.fx.vinylNoise, state.isPlaying);
       }
     });
 
-    await this.reverb.ready;
     this.initialized = true;
-  }
-
-  private applyFxParams(fx: FxParams, isPlaying: boolean): void {
-    this.lpf?.frequency.rampTo(fx.lpfCutoffHz, 0.05);
-    this.vibrato?.depth.rampTo(fx.tapeWobble * 0.22, 0.05);
-    this.reverb?.wet.rampTo(fx.reverbWet, 0.05);
-    this.applyVinylGain(fx.vinylNoise, isPlaying);
   }
 
   private applyVinylGain(vinylLevel: number, isPlaying: boolean): void {
     if (!this.vinylGain) return;
     if (!isPlaying) {
       const now = Tone.now();
-      this.vinylGain.gain.cancelScheduledValues(now);
-      this.vinylGain.gain.setValueAtTime(0, now);
+      setGainAt(this.vinylGain, 0, now);
       return;
     }
     this.vinylGain.gain.rampTo(vinylLevel * 0.055, 0.08);
@@ -459,8 +482,10 @@ class AudioEngine {
     transport.bpm.value = state.bpm;
     this.stepCursor = { slotIndex: 0, beatsElapsed: 0 };
     this.step = 0;
+    this.fxEngine?.restore();
+    this.fxEngine?.syncAll(state.fxRack, state.bpm);
     this.prepareVoices();
-    this.syncMix(state.mix);
+    this.syncMix(state.mix, state.masterMix);
 
     const now = Tone.now();
     this.crackleGain?.gain.cancelScheduledValues(now);
@@ -473,7 +498,7 @@ class AudioEngine {
       this.crackleNoise.start();
     }
 
-    this.applyFxParams(state.fx, true);
+    this.applyVinylGain(state.fx.vinylNoise, true);
     state.setIsPlaying(true);
     transport.start('+0.03');
   }
@@ -490,15 +515,19 @@ class AudioEngine {
       this.bass?.triggerRelease();
 
       const now = Tone.now();
-      for (const bus of this.buses.values()) {
-        bus.gain.cancelScheduledValues(now);
-        bus.gain.value = 0;
-        bus.gain.setValueAtTime(0, now);
+      this.fxEngine?.silence(now);
+      for (const fader of this.faders.values()) {
+        setGainAt(fader, 0, now);
       }
-      this.vinylGain?.gain.cancelScheduledValues(now);
-      this.vinylGain?.gain.setValueAtTime(0, now);
-      this.crackleGain?.gain.cancelScheduledValues(now);
-      this.crackleGain?.gain.setValueAtTime(0, now);
+      if (this.masterGain) {
+        setGainAt(this.masterGain, 0, now);
+      }
+      if (this.vinylGain) {
+        setGainAt(this.vinylGain, 0, now);
+      }
+      if (this.crackleGain) {
+        setGainAt(this.crackleGain, 0, now);
+      }
 
       if (this.vinylNoise && this.vinylNoise.state === 'started') {
         this.vinylNoise.stop();
@@ -529,8 +558,9 @@ class AudioEngine {
 
     await this.ensureInitialized();
     const state = useLabStore.getState();
+    this.fxEngine?.restore();
     this.ensureMelodyRig(state.melody.instrument);
-    this.syncMix(state.mix);
+    this.syncMix(state.mix, state.masterMix);
 
     if (this.pendingLiveReleases.has(note)) {
       this.pendingLiveReleases.delete(note);
@@ -570,7 +600,8 @@ class AudioEngine {
   async previewChord(slotId: string): Promise<void> {
     await this.ensureInitialized();
     const state = useLabStore.getState();
-    this.syncMix(state.mix);
+    this.fxEngine?.restore();
+    this.syncMix(state.mix, state.masterMix);
     const resolved = resolveProgression(state.slots, state.voiceLeading);
     const slotIndex = resolved.findIndex((c) => c.slotId === slotId);
     if (slotIndex === -1) return;
@@ -599,6 +630,23 @@ class AudioEngine {
     return value;
   }
 
+  getBusLevel(bus: FxBusId): number {
+    if (!this.initialized) return 0;
+    const meter = this.meters.get(bus);
+    if (!meter) return 0;
+    const val = meter.getValue();
+    if (Array.isArray(val)) {
+      const peak = Math.max(...val.map((v) => (Number.isFinite(v) ? v : 0)));
+      return clamp(peak, 0, 1);
+    }
+    return Number.isFinite(val) ? clamp(val, 0, 1) : 0;
+  }
+
+  getFxTelemetry(bus: FxBusId, id: string): number {
+    if (!this.initialized) return 0;
+    return this.fxEngine?.getTelemetry(bus, id) ?? 0;
+  }
+
   dispose(): void {
     this.releaseAllLiveMelody();
     this.stop();
@@ -607,8 +655,17 @@ class AudioEngine {
     this.kit?.dispose();
     this.melodyRig = undefined;
     this.kit = undefined;
-    for (const bus of this.buses.values()) bus.dispose();
     this.buses.clear();
+    for (const fader of this.faders.values()) fader.dispose();
+    this.faders.clear();
+    for (const panner of this.panners.values()) panner.dispose();
+    this.panners.clear();
+    for (const meter of this.meters.values()) meter.dispose();
+    this.meters.clear();
+    this.fxEngine?.dispose();
+    this.fxEngine = null;
+    this.masterGain?.dispose();
+    this.masterGain = null;
     this.unsubscribeStore?.();
     this.unsubscribeStore = null;
 
@@ -621,9 +678,6 @@ class AudioEngine {
     this.crackleLoop = null;
     this.rhodes?.dispose();
     this.bass?.dispose();
-    this.lpf?.dispose();
-    this.vibrato?.dispose();
-    this.reverb?.dispose();
     this.limiter?.dispose();
     this.analyser?.dispose();
     this.vinylNoise?.dispose();
@@ -635,9 +689,6 @@ class AudioEngine {
 
     this.rhodes = null;
     this.bass = null;
-    this.lpf = null;
-    this.vibrato = null;
-    this.reverb = null;
     this.limiter = null;
     this.analyser = null;
     this.vinylNoise = null;

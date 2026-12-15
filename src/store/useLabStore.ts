@@ -2,6 +2,14 @@ import { create } from 'zustand';
 import { DEFAULT_FX, DEFAULT_HUMANIZE, PRESETS } from '../data/presets';
 import { defaultDrums } from '../engine/drumEngine';
 import {
+  FX_PLUGIN_LIST,
+  createDefaultFxRack,
+  createFxInstance,
+  isFxPluginType,
+  normalizeFxParam,
+  normalizeFxParams,
+} from '../engine/fx/fxRegistry';
+import {
   clampKeyboardOctave,
   type KeyboardScaleMode,
 } from '../engine/keyboardScale';
@@ -9,25 +17,35 @@ import { defaultMelody, melodyPhrase, reroll } from '../engine/melodyEngine';
 import { isMelodyInstrumentId } from '../engine/melodyInstruments';
 import { resolveProgression } from '../engine/voiceLeading';
 import {
+  FX_BUS_IDS,
+  type FxBusId,
+  type FxInstance,
+  type FxPluginType,
+  type FxRackState,
+  type PerformDeckMode,
+  type StudioView,
+  type SynthTrackId,
+} from '../types/fx';
+import {
   channels,
   tracks,
+  type ChordSlot,
   type Drums,
+  type FxParams,
+  type HumanizeParams,
+  type MasterMix,
   type Melody,
   type Mixer,
+  type Preset,
+  type SerializedLabState,
   type Track,
-} from '../types/music';
-import type {
-  ChordSlot,
-  FxParams,
-  HumanizeParams,
-  Preset,
-  SerializedLabState,
 } from '../types/music';
 
 export const MIN_SLOTS = 1;
 export const MAX_SLOTS = 16;
 export const MIN_BPM = 50;
 export const MAX_BPM = 160;
+export const MAX_FX_PER_BUS = 10;
 
 export interface LiveNoteInfo {
   readonly note: string;
@@ -40,6 +58,27 @@ export interface LabState extends SerializedLabState {
   reroll: () => void;
   setDrums: (patch: Partial<Drums>) => void;
   setMix: (track: Track, patch: Partial<Mixer[Track]>) => void;
+  setMasterMix: (patch: Partial<MasterMix>) => void;
+  activeView: StudioView;
+  performDeckMode: PerformDeckMode;
+  selectedFxBus: FxBusId;
+  selectedSynthTrack: SynthTrackId;
+  setActiveView: (view: StudioView) => void;
+  setPerformDeckMode: (mode: PerformDeckMode) => void;
+  setSelectedFxBus: (bus: FxBusId) => void;
+  setSelectedSynthTrack: (track: SynthTrackId) => void;
+  openBusFxRack: (bus: FxBusId) => void;
+  addFx: (bus: FxBusId, type: FxPluginType) => void;
+  removeFx: (bus: FxBusId, id: string) => void;
+  toggleFx: (bus: FxBusId, id: string) => void;
+  moveFx: (bus: FxBusId, id: string, direction: -1 | 1) => void;
+  updateFxParam: (
+    bus: FxBusId,
+    id: string,
+    key: string,
+    value: number,
+  ) => void;
+  resetFxRack: (bus?: FxBusId) => void;
   keyboardPlayEnabled: boolean;
   keyboardScaleMode: KeyboardScaleMode;
   keyboardBaseOctave: number;
@@ -88,25 +127,55 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
-export const defaultMix: Mixer = {
-  chords: { volume: 1, muted: false },
-  bass: { volume: 1, muted: false },
-  melody: { volume: 0.75, muted: false },
-  drums: { volume: 0.85, muted: false },
+export const defaultMasterMix: MasterMix = {
+  volume: 1,
+  muted: false,
 };
 
+export const defaultMix: Mixer = {
+  chords: { volume: 1, muted: false, pan: 0, solo: false },
+  bass: { volume: 1, muted: false, pan: 0, solo: false },
+  melody: { volume: 0.75, muted: false, pan: 0, solo: false },
+  drums: { volume: 0.85, muted: false, pan: 0, solo: false },
+};
+
+function cloneFxRack(rack: FxRackState): FxRackState {
+  const out = {} as Record<FxBusId, FxInstance[]>;
+  for (const bus of FX_BUS_IDS) {
+    out[bus] = (rack[bus] ?? []).map((inst) => ({
+      id: inst.id,
+      type: inst.type,
+      enabled: inst.enabled,
+      params: normalizeFxParams(inst.type, inst.params),
+    }));
+  }
+  return out;
+}
+
+function cloneMix(mix: Mixer): Mixer {
+  return {
+    chords: { ...mix.chords },
+    bass: { ...mix.bass },
+    melody: { ...mix.melody },
+    drums: { ...mix.drums },
+  };
+}
+
 function presetToInitialState(preset: Preset): SerializedLabState {
+  const fx: FxParams = { ...DEFAULT_FX, ...(preset.fx ?? {}) };
   return {
     melody: defaultMelody,
     drums: defaultDrums,
-    mix: defaultMix,
+    mix: cloneMix(defaultMix),
+    masterMix: { ...defaultMasterMix },
+    fxRack: createDefaultFxRack(fx),
     bpm: preset.bpm,
     key: preset.key,
     activePresetId: preset.id,
     voiceLeading: true,
     slots: preset.slots.map((s) => ({ ...s })),
     humanize: { ...DEFAULT_HUMANIZE, ...(preset.humanize ?? {}) },
-    fx: { ...DEFAULT_FX, ...(preset.fx ?? {}) },
+    fx,
   };
 }
 
@@ -138,7 +207,9 @@ export function extractSerializableState(
   return {
     melody: state.melody,
     drums: state.drums,
-    mix: state.mix,
+    mix: cloneMix(state.mix),
+    masterMix: { ...state.masterMix },
+    fxRack: cloneFxRack(state.fxRack),
     bpm: state.bpm,
     key: state.key,
     activePresetId: state.activePresetId,
@@ -170,7 +241,69 @@ function nextUniqueSlotId(used: Set<string>): string {
   return id;
 }
 
-function readGroove(data: Record<string, unknown>, slots: ChordSlot[]) {
+function nextUniqueFxId(
+  bus: FxBusId,
+  type: FxPluginType,
+  existing: readonly FxInstance[],
+): string {
+  const used = new Set(existing.map((item) => item.id));
+  let counter = existing.length + 1;
+  while (used.has(`${bus}-${type}-${counter}`)) {
+    counter += 1;
+  }
+  return `${bus}-${type}-${counter}`;
+}
+
+function readFxRack(raw: unknown, fx: FxParams): FxRackState | null {
+  if (raw === undefined) {
+    return createDefaultFxRack(fx);
+  }
+  if (!isRecord(raw)) return null;
+
+  const out = {} as Record<FxBusId, FxInstance[]>;
+  for (const bus of FX_BUS_IDS) {
+    const rawList = raw[bus];
+    if (rawList === undefined) {
+      out[bus] = [];
+      continue;
+    }
+    if (!Array.isArray(rawList)) return null;
+    const list: FxInstance[] = [];
+    const seenIds = new Set<string>();
+    for (let i = 0; i < Math.min(rawList.length, MAX_FX_PER_BUS); i++) {
+      const item = rawList[i];
+      if (!isRecord(item) || !isFxPluginType(item.type)) return null;
+      const rawId =
+        typeof item.id === 'string' && item.id.trim()
+          ? item.id.trim().slice(0, 64)
+          : '';
+      const id =
+        rawId && !seenIds.has(rawId)
+          ? rawId
+          : nextUniqueFxId(bus, item.type, list);
+      seenIds.add(id);
+      const enabled =
+        item.enabled === undefined
+          ? true
+          : typeof item.enabled === 'boolean'
+            ? item.enabled
+            : null;
+      if (enabled === null) return null;
+      list.push(
+        createFxInstance(
+          item.type,
+          id,
+          normalizeFxParams(item.type, item.params),
+          enabled,
+        ),
+      );
+    }
+    out[bus] = list;
+  }
+  return out;
+}
+
+function readGroove(data: Record<string, unknown>, slots: ChordSlot[], fx: FxParams) {
   const m = data.melody ?? defaultMelody;
   const d = data.drums ?? defaultDrums;
   const levels = data.mix ?? defaultMix;
@@ -232,7 +365,7 @@ function readGroove(data: Record<string, unknown>, slots: ChordSlot[]) {
     drumSwing: clamp(d.drumSwing, 0, 0.5),
     snareLaybackMs: clamp(d.snareLaybackMs, 0, 30),
   };
-  const mix = { ...defaultMix };
+  const mix = cloneMix(defaultMix);
   for (const track of tracks) {
     const level = levels[track];
     if (
@@ -241,16 +374,42 @@ function readGroove(data: Record<string, unknown>, slots: ChordSlot[]) {
       typeof level.muted !== 'boolean'
     )
       return null;
-    mix[track] = { volume: clamp(level.volume, 0, 1), muted: level.muted };
+    if (level.pan !== undefined && typeof level.pan !== 'number') return null;
+    if (level.solo !== undefined && typeof level.solo !== 'boolean') return null;
+    mix[track] = {
+      volume: clamp(level.volume, 0, 1),
+      muted: level.muted,
+      pan: typeof level.pan === 'number' ? clamp(level.pan, -1, 1) : 0,
+      solo: typeof level.solo === 'boolean' ? level.solo : false,
+    };
   }
-  return { melody, drums, mix };
+
+  let masterMix: MasterMix = { ...defaultMasterMix };
+  if (data.masterMix !== undefined) {
+    if (
+      !isRecord(data.masterMix) ||
+      typeof data.masterMix.volume !== 'number' ||
+      typeof data.masterMix.muted !== 'boolean'
+    ) {
+      return null;
+    }
+    masterMix = {
+      volume: clamp(data.masterMix.volume, 0, 1.25),
+      muted: data.masterMix.muted,
+    };
+  }
+
+  const fxRack = readFxRack(data.fxRack, fx);
+  if (!fxRack) return null;
+
+  return { melody, drums, mix, masterMix, fxRack };
 }
 
 export function deserializeLabState(
   encoded: string,
 ): SerializedLabState | null {
   try {
-    if (!encoded || encoded.length > 32768) return null;
+    if (!encoded || encoded.length > 65536) return null;
     const bytes = fromBase64Url(encoded);
     const json = new TextDecoder().decode(bytes);
     const parsed: unknown = JSON.parse(json);
@@ -310,7 +469,14 @@ export function deserializeLabState(
       return null;
     }
 
-    const groove = readGroove(parsed, slots);
+    const cleanFx: FxParams = {
+      lpfCutoffHz: Math.round(clamp(fx.lpfCutoffHz, 400, 12000)),
+      tapeWobble: clamp(fx.tapeWobble, 0, 1),
+      vinylNoise: clamp(fx.vinylNoise, 0, 1),
+      reverbWet: clamp(fx.reverbWet, 0, 1),
+    };
+
+    const groove = readGroove(parsed, slots, cleanFx);
     if (!groove) return null;
     return {
       ...groove,
@@ -329,12 +495,7 @@ export function deserializeLabState(
         velocityVariance: clamp(h.velocityVariance, 0, 0.35),
         seed: Math.round(clamp(h.seed, 1, 999999)),
       },
-      fx: {
-        lpfCutoffHz: Math.round(clamp(fx.lpfCutoffHz, 400, 12000)),
-        tapeWobble: clamp(fx.tapeWobble, 0, 1),
-        vinylNoise: clamp(fx.vinylNoise, 0, 1),
-        reverbWet: clamp(fx.reverbWet, 0, 1),
-      },
+      fx: cleanFx,
     };
   } catch {
     return null;
@@ -363,6 +524,10 @@ export const useLabStore = create<LabState>((set) => ({
   ...initialState,
   sampleNames: {},
   playhead: { drum: -1, melody: -1 },
+  activeView: 'perform',
+  performDeckMode: 'Chords',
+  selectedFxBus: 'master',
+  selectedSynthTrack: 'chords',
   keyboardPlayEnabled: false,
   keyboardScaleMode: 'pentatonic',
   keyboardBaseOctave: 4,
@@ -375,7 +540,154 @@ export const useLabStore = create<LabState>((set) => ({
   reroll: () => set((s) => ({ melody: reroll(s.melody) })),
   setDrums: (patch) => set((s) => ({ drums: { ...s.drums, ...patch } })),
   setMix: (track, patch) =>
-    set((s) => ({ mix: { ...s.mix, [track]: { ...s.mix[track], ...patch } } })),
+    set((s) => {
+      const prev = s.mix[track];
+      return {
+        mix: {
+          ...s.mix,
+          [track]: {
+            ...prev,
+            ...patch,
+            volume:
+              patch.volume !== undefined
+                ? clamp(patch.volume, 0, 1)
+                : prev.volume,
+            pan:
+              patch.pan !== undefined ? clamp(patch.pan, -1, 1) : prev.pan,
+          },
+        },
+      };
+    }),
+  setMasterMix: (patch) =>
+    set((s) => ({
+      masterMix: {
+        ...s.masterMix,
+        ...patch,
+        volume:
+          patch.volume !== undefined
+            ? clamp(patch.volume, 0, 1.25)
+            : s.masterMix.volume,
+      },
+    })),
+  setActiveView: (activeView) => set({ activeView }),
+  setPerformDeckMode: (performDeckMode) => set({ performDeckMode }),
+  setSelectedFxBus: (selectedFxBus) => set({ selectedFxBus }),
+  setSelectedSynthTrack: (selectedSynthTrack) => set({ selectedSynthTrack }),
+  openBusFxRack: (selectedFxBus) =>
+    set({ selectedFxBus, activeView: 'fx' }),
+  addFx: (bus, type) =>
+    set((s) => {
+      const current = s.fxRack[bus] ?? [];
+      if (current.length >= MAX_FX_PER_BUS) return s;
+      if (!FX_PLUGIN_LIST.some((p) => p.type === type)) return s;
+      const id = nextUniqueFxId(bus, type, current);
+      const nextInst = createFxInstance(type, id);
+      return {
+        fxRack: {
+          ...s.fxRack,
+          [bus]: [...current, nextInst],
+        },
+      };
+    }),
+  removeFx: (bus, id) =>
+    set((s) => {
+      const current = s.fxRack[bus] ?? [];
+      const filtered = current.filter((inst) => inst.id !== id);
+      if (filtered.length === current.length) return s;
+      return {
+        fxRack: {
+          ...s.fxRack,
+          [bus]: filtered,
+        },
+      };
+    }),
+  toggleFx: (bus, id) =>
+    set((s) => {
+      const current = s.fxRack[bus] ?? [];
+      return {
+        fxRack: {
+          ...s.fxRack,
+          [bus]: current.map((inst) =>
+            inst.id === id ? { ...inst, enabled: !inst.enabled } : inst,
+          ),
+        },
+      };
+    }),
+  moveFx: (bus, id, direction) =>
+    set((s) => {
+      const current = s.fxRack[bus] ?? [];
+      const idx = current.findIndex((inst) => inst.id === id);
+      if (idx === -1) return s;
+      const targetIdx = idx + direction;
+      if (targetIdx < 0 || targetIdx >= current.length) return s;
+      const next = current.slice();
+      const [moved] = next.splice(idx, 1);
+      next.splice(targetIdx, 0, moved);
+      return {
+        fxRack: {
+          ...s.fxRack,
+          [bus]: next,
+        },
+      };
+    }),
+  updateFxParam: (bus, id, key, value) =>
+    set((s) => {
+      const current = s.fxRack[bus] ?? [];
+      const idx = current.findIndex((inst) => inst.id === id);
+      if (idx === -1) return s;
+      const inst = current[idx];
+      const normalized = normalizeFxParam(inst.type, key, value);
+      const updatedList = current.map((item, i) =>
+        i === idx
+          ? {
+              ...item,
+              params: {
+                ...item.params,
+                [key]: normalized,
+              },
+            }
+          : item,
+      );
+
+      let nextFx = s.fx;
+      if (bus === 'master') {
+        const isFirstOfType =
+          current.findIndex((item) => item.type === inst.type) === idx;
+        if (isFirstOfType) {
+          if (inst.type === 'tape' && key === 'tone') {
+            nextFx = {
+              ...nextFx,
+              lpfCutoffHz: Math.round(clamp(normalized, 400, 12000)),
+            };
+          } else if (inst.type === 'tape' && key === 'wow') {
+            nextFx = { ...nextFx, tapeWobble: clamp(normalized, 0, 1) };
+          } else if (inst.type === 'lofi-reverb' && key === 'mix') {
+            nextFx = { ...nextFx, reverbWet: clamp(normalized, 0, 1) };
+          }
+        }
+      }
+
+      return {
+        fx: nextFx,
+        fxRack: {
+          ...s.fxRack,
+          [bus]: updatedList,
+        },
+      };
+    }),
+  resetFxRack: (bus) =>
+    set((s) => {
+      const defaults = createDefaultFxRack(s.fx);
+      if (!bus) {
+        return { fxRack: defaults };
+      }
+      return {
+        fxRack: {
+          ...s.fxRack,
+          [bus]: bus === 'master' ? defaults.master : [],
+        },
+      };
+    }),
   setKeyboardPlayEnabled: (keyboardPlayEnabled) => set({ keyboardPlayEnabled }),
   setKeyboardScaleMode: (keyboardScaleMode) => set({ keyboardScaleMode }),
   setKeyboardBaseOctave: (octave) =>
@@ -642,8 +954,8 @@ export const useLabStore = create<LabState>((set) => ({
     })),
 
   setFx: (patch) =>
-    set((state) => ({
-      fx: {
+    set((state) => {
+      const nextFx: FxParams = {
         ...state.fx,
         ...patch,
         lpfCutoffHz:
@@ -662,8 +974,52 @@ export const useLabStore = create<LabState>((set) => ({
           patch.reverbWet !== undefined
             ? clamp(patch.reverbWet, 0, 1)
             : state.fx.reverbWet,
-      },
-    })),
+      };
+
+      let updatedFirstTape = false;
+      let updatedFirstReverb = false;
+      const nextMaster = state.fxRack.master.map((inst) => {
+        if (inst.type === 'tape' && !updatedFirstTape) {
+          updatedFirstTape = true;
+          return {
+            ...inst,
+            params: {
+              ...inst.params,
+              tone:
+                patch.lpfCutoffHz !== undefined
+                  ? nextFx.lpfCutoffHz
+                  : inst.params.tone,
+              wow:
+                patch.tapeWobble !== undefined
+                  ? nextFx.tapeWobble
+                  : inst.params.wow,
+            },
+          };
+        }
+        if (inst.type === 'lofi-reverb' && !updatedFirstReverb) {
+          updatedFirstReverb = true;
+          return {
+            ...inst,
+            params: {
+              ...inst.params,
+              mix:
+                patch.reverbWet !== undefined
+                  ? nextFx.reverbWet
+                  : inst.params.mix,
+            },
+          };
+        }
+        return inst;
+      });
+
+      return {
+        fx: nextFx,
+        fxRack: {
+          ...state.fxRack,
+          master: nextMaster,
+        },
+      };
+    }),
 
   reseedHumanize: () =>
     set((state) => ({

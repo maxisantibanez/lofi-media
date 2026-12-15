@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type PropsWithChildren } from 'react';
+import { useMemo, useRef, type PropsWithChildren } from 'react';
 import { Note } from 'tonal';
 import { audioEngine } from '../engine/audioEngine';
 import {
@@ -11,9 +11,9 @@ import {
 import { melodyPhrase, melodyRange } from '../engine/melodyEngine';
 import { MELODY_INSTRUMENTS } from '../engine/melodyInstruments';
 import { resolveProgression } from '../engine/voiceLeading';
-import { defaultMix, useLabStore } from '../store/useLabStore';
+import { useLabStore } from '../store/useLabStore';
+import type { PerformDeckMode } from '../types/fx';
 import {
-  tracks,
   type Melody,
   type MelodyInstrumentId,
 } from '../types/music';
@@ -23,9 +23,10 @@ import { DrumDeck } from './DrumDeck';
 import { KnobControl } from './KnobControl';
 import './deck.css';
 
-const modes = ['Chords', 'Melody', 'Drums', 'Mix'] as const;
+const modes = ['Chords', 'Melody', 'Drums'] as const satisfies readonly PerformDeckMode[];
 export function Deck() {
-  const [mode, select] = useState<(typeof modes)[number]>('Chords');
+  const mode = useLabStore((s) => s.performDeckMode);
+  const select = useLabStore((s) => s.setPerformDeckMode);
   const nav = (
     <nav aria-label="Deck modes">
       {modes.map((name) => (
@@ -59,8 +60,6 @@ export function Deck() {
       return <MelodyDeck>{nav}</MelodyDeck>;
     case 'Drums':
       return <DrumDeck>{nav}</DrumDeck>;
-    case 'Mix':
-      return <MixDeck>{nav}</MixDeck>;
   }
 }
 
@@ -448,79 +447,6 @@ function MelodyDeck({ children }: PropsWithChildren) {
               <kbd>{mapping.keycap}</kbd>
               <strong>{mapping.note}</strong>
             </button>
-          ))}
-        </div>
-      </section>
-    </>
-  );
-}
-
-function MixDeck({ children }: PropsWithChildren) {
-  const mix = useLabStore((s) => s.mix);
-  const melody = useLabStore((s) => s.melody.enabled);
-  const drums = useLabStore((s) => s.drums.enabled);
-  const { setMix, setMelody, setDrums } = useLabStore.getState();
-  return (
-    <>
-      <section className="panel editor module">
-        <div className="rail">
-          <h2>MIDI tracks</h2>
-          <em>FORMAT 1</em>
-        </div>
-        {tracks.map((track, i) => {
-          const enabled =
-            track === 'melody' ? melody : track === 'drums' ? drums : true;
-          return (
-            <div className="rail" key={track}>
-              <h2>{track}</h2>
-              <small>CH {track === 'drums' ? 10 : i + 1}</small>
-              <button
-                type="button"
-                className="key"
-                disabled={i < 2}
-                aria-pressed={enabled}
-                onClick={() =>
-                  track === 'melody'
-                    ? setMelody({ enabled: !enabled })
-                    : setDrums({ enabled: !enabled })
-                }
-              >
-                {enabled ? 'On' : 'Off'}
-              </button>
-            </div>
-          );
-        })}
-        <small>Mute and volume affect monitoring only.</small>
-      </section>
-      <section className="pads">
-        <div className="rail">
-          {children}
-          <small>Monitor mix</small>
-        </div>
-        <div className="sequence mixer">
-          {tracks.map((track) => (
-            <div key={track}>
-              <KnobControl
-                size={84}
-                label={track}
-                min={0}
-                max={1}
-                step={0.01}
-                value={mix[track].volume}
-                defaultValue={defaultMix[track].volume}
-                formatValue={percent}
-                onChange={(volume) => setMix(track, { volume })}
-              />
-              <button
-                type="button"
-                className="key"
-                aria-label={'Mute ' + track}
-                aria-pressed={mix[track].muted}
-                onClick={() => setMix(track, { muted: !mix[track].muted })}
-              >
-                {mix[track].muted ? 'Muted' : 'Mute'}
-              </button>
-            </div>
           ))}
         </div>
       </section>
