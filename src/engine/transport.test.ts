@@ -278,7 +278,7 @@ describe('transport', () => {
   });
 
   it('A9 follows the depth lane during the note, not only at its start', async () => {
-    const sample = vi.spyOn(bends, 'sampleBend');
+    const sample = vi.spyOn(bends, 'noteBend');
     const lane = [
       { beat: 0, value: 0 },
       { beat: 3.75, value: 1 },
@@ -287,7 +287,7 @@ describe('transport', () => {
     set({ bend: { ...bends.defaultBend, enabled: true, depth: 3 }, cursorBeat: 4 });
     await audioEngine.start();
     step(1);
-    const depth = sample.mock.calls[0][2] as (beat: number) => number;
+    const depth = sample.mock.calls[0][1].depth!;
     expect(depth(0)).toBe(0);
     expect(depth(1.875)).toBeCloseTo(6);
     expect(depth(3.75)).toBeCloseTo(12);
@@ -295,7 +295,7 @@ describe('transport', () => {
     sample.mockClear();
     set({ playMode: 'section' });
     step(1);
-    expect(sample.mock.calls[0][2]).toBeUndefined();
+    expect(sample.mock.calls[0][1].depth).toBeUndefined();
   });
 
   it('A10 has every string rendered before the first tick', async () => {

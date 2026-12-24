@@ -28,6 +28,7 @@ import { defaultMelody, reroll } from '../engine/melodyEngine';
 import { AUTOMATION_KEY, parseFxKey } from '../engine/automation';
 import {
   BEND_LENGTHS,
+  BEND_RECIPES,
   BEND_SHAPES,
   MAX_BEND_DEPTH,
   defaultBend,
@@ -444,7 +445,7 @@ function presetToInitialState(preset: Preset): SerializedLabState {
       variation: 0.35,
     },
     bassStyle: preset.groove?.bass ?? 'syncopated',
-    bend: defaultBend,
+    bend: { ...BEND_RECIPES[0].bend, enabled: false },
     slots: preset.slots.map((s, i) => ({
       ...s,
       compPattern: PRESET_COMPS[i % PRESET_COMPS.length],
@@ -684,7 +685,15 @@ function readBend(raw: unknown): Bend | null {
   const shape = BEND_SHAPES.find((s) => s.id === raw.shape);
   const length = BEND_LENGTHS.find((l) => l.beats === raw.lengthBeats);
   if (!shape || !length) return null;
-  const { heights } = raw;
+  const { heights, tuning, glide } = raw;
+  if (
+    (tuning !== undefined &&
+      tuning !== 'key' &&
+      tuning !== 'tape' &&
+      tuning !== 'free') ||
+    (glide !== undefined && typeof glide !== 'number')
+  )
+    return null;
   if (
     heights !== undefined &&
     (!Array.isArray(heights) ||
@@ -696,6 +705,8 @@ function readBend(raw: unknown): Bend | null {
     enabled: raw.enabled,
     mode: raw.mode,
     shape: shape.id,
+    ...(tuning !== undefined ? { tuning } : {}),
+    ...(glide !== undefined ? { glide: clamp(glide, 0.02, 0.6) } : {}),
     ...(heights !== undefined ? { heights } : {}),
     lengthBeats: length.beats,
     cycles: Math.round(clamp(raw.cycles, 1, 16)),

@@ -289,7 +289,14 @@ describe('chord bend', () => {
   });
 
   it('exports the bend, its range and the section markers', () => {
-    state().setBend({ enabled: true, shape: 'rise', mode: 'retrigger', depth: 3 });
+    state().setBend({
+      enabled: true,
+      tuning: 'free',
+      shape: 'rise',
+      mode: 'retrigger',
+      lengthBeats: 4,
+      depth: 3,
+    });
     const single = new Midi(buildSongMidi(state(), 'section').toArray());
     const chords = single.tracks[0];
     const top = Math.max(...chords.pitchBends.map((p) => p.value));

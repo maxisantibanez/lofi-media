@@ -9,13 +9,17 @@ import { audioEngine } from '../engine/audioEngine';
 import {
   BEND_LENGTHS,
   BEND_SHAPES,
-  MAX_BEND_DEPTH,
-  bendAt,
+  BEND_RECIPES,
+  DEFAULT_GLIDE,
+  bendMode,
   bendPoints,
+  bendTuning,
   defaultBend,
+  drawnBend,
+  maxDepth,
 } from '../engine/bend';
 import { useLabStore } from '../store/useLabStore';
-import type { Bend, BendMode } from '../types/music';
+import type { Bend, BendMode, BendTuning } from '../types/music';
 import './bend.css';
 
 const MODES: { id: BendMode; label: string; hint: string }[] = [
@@ -23,21 +27,28 @@ const MODES: { id: BendMode; label: string; hint: string }[] = [
   { id: 'retrigger', label: 'Retrigger', hint: 'The curve restarts on every chord hit' },
   { id: 'mpe', label: 'MPE', hint: 'Every note of the chord follows its own curve' },
 ];
+const TUNINGS: { id: BendTuning; label: string; hint: string }[] = [
+  { id: 'key', label: 'In key', hint: 'Notes glide between notes of the key, so chords stay in tune' },
+  { id: 'tape', label: 'Tape', hint: 'Chords, bass and melody drift together, like one tape machine' },
+  { id: 'free', label: 'Free', hint: 'Chords follow the bare curve and can clash with bass and melody' },
+];
 const clamp = (n: number, lo: number, hi: number) =>
   Math.max(lo, Math.min(hi, n));
 
-function curvePath(bend: Bend, seed: number, samples: number) {
-  return Array.from({ length: samples + 1 }, (_, i) => {
-    const x = Math.min(i / samples, 1 - 1e-6);
-    const y = 50 - bendAt(bend, x * bend.lengthBeats, seed) * 44;
-    return `${i ? 'L' : 'M'}${((i / samples) * 100).toFixed(2)} ${y.toFixed(2)}`;
-  }).join('');
+function curvePath(bend: Bend, seed: number, bpm = 82) {
+  const heights = drawnBend(bend, seed, bpm);
+  return heights
+    .map(
+      (h, i) =>
+        `${i ? 'L' : 'M'}${((i / (heights.length - 1)) * 100).toFixed(2)} ${(50 - h * 44).toFixed(2)}`,
+    )
+    .join('');
 }
 
 const ICONS = new Map(
   BEND_SHAPES.map((shape) => [
     shape.id,
-    curvePath({ ...defaultBend, shape: shape.id }, 0, 72),
+    curvePath({ ...defaultBend, tuning: 'free', lengthBeats: 1, shape: shape.id }, 0),
   ]),
 );
 
@@ -46,12 +57,15 @@ function Bar({
   value,
   max,
   format,
+  step = max / 25,
   onChange,
 }: {
   label: string;
   value: number;
   max: number;
   format: (v: number) => string;
+  /** Change per arrow key. */
+  step?: number;
   onChange: (v: number) => void;
 }) {
   const set = (e: PointerEvent<HTMLDivElement>) => {
@@ -59,10 +73,10 @@ function Bar({
     onChange(clamp(1 - (e.clientY - box.top) / box.height, 0, 1) * max);
   };
   const keys = (e: KeyboardEvent) => {
-    const step = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key];
-    if (!step) return;
+    const way = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key];
+    if (!way) return;
     e.preventDefault();
-    onChange(clamp(value + (step * max) / (e.shiftKey ? 100 : 25), 0, max));
+    onChange(clamp(value + way * (e.shiftKey ? step / 4 : step), 0, max));
   };
   return (
     <div className="bend-bar">
@@ -86,7 +100,7 @@ function Bar({
           if (e.currentTarget.hasPointerCapture(e.pointerId)) set(e);
         }}
       >
-        <i style={{ height: `${(value / max) * 100}%` }} />
+        <i style={{ height: `${Math.min(1, value / max) * 100}%` }} />
         <b>{format(value)}</b>
       </div>
     </div>
@@ -98,6 +112,7 @@ const percent = (v: number) => `${Math.round(v * 100)}%`;
 export function BendView() {
   const bend = useLabStore((s) => s.bend);
   const seed = useLabStore((s) => s.humanize.seed);
+  const bpm = useLabStore((s) => s.bpm);
   const setBend = useLabStore((s) => s.setBend);
   const section = useLabStore(
     (s) => s.song.sections.find((x) => x.id === s.song.activeId)!.name,
@@ -107,11 +122,26 @@ export function BendView() {
   const held = useRef(-1);
   const points = bendPoints(bend);
   const plain = useMemo(
-    () => curvePath({ ...bend, random: 0, chance: 1 }, seed, 480),
+    () => curvePath({ ...bend, tuning: 'free', random: 0, chance: 1 }, seed),
     [bend, seed],
   );
-  const heard = useMemo(() => curvePath(bend, seed, 480), [bend, seed]);
-  const mode = MODES.find((m) => m.id === bend.mode)!;
+  const heard = useMemo(() => curvePath(bend, seed, bpm), [bend, seed, bpm]);
+  const tuning = bendTuning(bend);
+  const mode = MODES.find((m) => m.id === bendMode(bend))!;
+  const inKey = tuning === 'key';
+  const depthText = (v: number) =>
+    inKey ? `${Math.round(v)} step${Math.round(v) === 1 ? '' : 's'}` : `${v.toFixed(tuning === 'tape' ? 2 : 1)} st`;
+  const setTuning = (next: BendTuning) =>
+    setBend({
+      tuning: next,
+      // The same number means scale steps in key and semitones elsewhere.
+      depth:
+        next === 'key'
+          ? Math.max(1, Math.round(bend.depth))
+          : next === 'tape'
+            ? Math.min(0.2, bend.depth)
+            : bend.depth,
+    });
 
   useEffect(() => {
     let frame = 0;
@@ -143,7 +173,7 @@ export function BendView() {
         <h2>
           Chord bend <em>{section}</em>
         </h2>
-        <small>{mode.hint}</small>
+        <small>{TUNINGS.find((t) => t.id === tuning)!.hint}</small>
         <button type="button" className="key" onClick={audition}>
           Audition
         </button>
@@ -164,6 +194,43 @@ export function BendView() {
           Bend {bend.enabled ? 'on' : 'off'}
         </button>
       </div>
+      <div className="bend-presets">
+        <div role="group" aria-label="Bend presets">
+          {BEND_RECIPES.map((r) => (
+            <button
+              type="button"
+              className="key"
+              key={r.name}
+              title={r.hint}
+              aria-pressed={
+                bend.enabled &&
+                JSON.stringify({ ...bend, heights: undefined }) ===
+                  JSON.stringify({ ...defaultBend, ...bend, ...r.bend, heights: undefined })
+              }
+              onClick={() => {
+                setBend({ heights: undefined, ...r.bend });
+                audition();
+              }}
+            >
+              {r.name}
+            </button>
+          ))}
+        </div>
+        <div role="group" aria-label="Bend tuning">
+          {TUNINGS.map((t) => (
+            <button
+              type="button"
+              className="key"
+              key={t.id}
+              title={t.hint}
+              aria-pressed={tuning === t.id}
+              onClick={() => setTuning(t.id)}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+      </div>
       <div className="bend-body" data-off={!bend.enabled}>
         <div className="bend-side">
           <div className="bend-modes" role="group" aria-label="Bend mode">
@@ -171,8 +238,13 @@ export function BendView() {
               <button
                 type="button"
                 key={m.id}
-                aria-pressed={bend.mode === m.id}
-                title={m.hint}
+                aria-pressed={mode.id === m.id}
+                disabled={tuning === 'tape' && m.id !== 'global'}
+                title={
+                  tuning === 'tape' && m.id !== 'global'
+                    ? 'Tape moves everything with a single curve'
+                    : m.hint
+                }
                 onClick={() => setBend({ mode: m.id })}
               >
                 {m.label}
@@ -213,8 +285,8 @@ export function BendView() {
           onPointerUp={() => (held.current = -1)}
           onPointerCancel={() => (held.current = -1)}
         >
-          <span className="bend-scale">+{bend.depth.toFixed(1)} st</span>
-          <span className="bend-scale low">−{bend.depth.toFixed(1)} st</span>
+          <span className="bend-scale">+{depthText(bend.depth)}</span>
+          <span className="bend-scale low">−{depthText(bend.depth)}</span>
           <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
             <path className="bend-zero" d="M0 50H100" />
             <path className="bend-plain" d={plain} />
@@ -228,7 +300,7 @@ export function BendView() {
                   type="button"
                   key={`${cycle}:${i}`}
                   className="bend-dot"
-                  aria-label={`Point ${i + 1}, ${(y * bend.depth).toFixed(1)} semitones`}
+                  aria-label={`Point ${i + 1}, ${Math.round(y * 100)}% of the depth`}
                   style={{
                     left: percentOf((cycle + x) / bend.cycles),
                     top: percentOf(0.5 - y * 0.44),
@@ -254,10 +326,29 @@ export function BendView() {
         <Bar
           label="Depth"
           value={bend.depth}
-          max={MAX_BEND_DEPTH}
-          format={(v) => `${v.toFixed(1)} st`}
-          onChange={(v) => setBend({ depth: Math.round(v * 10) / 10 })}
+          max={maxDepth(tuning)}
+          format={depthText}
+          step={inKey ? 1 : undefined}
+          onChange={(v) =>
+            setBend({
+              depth: inKey
+                ? Math.max(1, Math.round(v))
+                : Math.round(v * (tuning === 'tape' ? 100 : 10)) /
+                  (tuning === 'tape' ? 100 : 10),
+            })
+          }
         />
+        {inKey && (
+          <Bar
+            label="Glide"
+            value={bend.glide ?? DEFAULT_GLIDE}
+            max={0.6}
+            format={(v) => `${Math.round(v * 1000)} ms`}
+            onChange={(v) =>
+              setBend({ glide: Math.max(0.02, Math.round(v * 100) / 100) })
+            }
+          />
+        )}
         <Bar
           label="Chance"
           value={bend.chance}

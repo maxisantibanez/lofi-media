@@ -1,7 +1,7 @@
 import { Midi } from '@tonejs/midi';
 import { tracks, type SerializedLabState, type Track } from '../types/music';
 import { automationAt, fromNormal } from './automation';
-import { MAX_BEND_DEPTH, sampleBend } from './bend';
+import { MAX_BEND_DEPTH, bendMode, bendTuning, noteBend } from './bend';
 import { drumHits, gm } from './drumEngine';
 import type { ScheduledNote } from './roll';
 import { compileTimeline, placeBlocks } from './song';
@@ -36,6 +36,8 @@ interface Attack {
   readonly start: number;
   readonly end: number;
   readonly curve: (durationBeats: number) => Float32Array | null;
+  /** Set for bass and melody, which never leave their own channel. */
+  readonly channel?: ChordChannel;
 }
 
 interface ChordChannel {
@@ -151,11 +153,17 @@ export function buildSongMidi(
     return channel;
   };
   if (included('chords')) openChannel();
-  const bass = included('bass') ? add('Bass', 1) : null;
+  const single = (name: string, channel: number): ChordChannel => ({
+    track: add(name, channel),
+    bends: [],
+    key: '',
+    end: 0,
+  });
+  const bass = included('bass') ? single('Bass', 1) : null;
   const hasMelody = ticks.some((t) =>
     t.notes.some((n) => n.track === 'melody'),
   );
-  const melody = included('melody') && hasMelody ? add('Melody', 2) : null;
+  const melody = included('melody') && hasMelody ? single('Melody', 2) : null;
   const drums =
     included('drums') && ticks.some((t) => t.drums) ? add('Drums', 9) : null;
 
@@ -183,13 +191,12 @@ export function buildSongMidi(
   ticks.forEach((tick, index) => {
     const at = index / 4;
     const chord: TimedNote[] = [];
+    const lines: [ChordChannel, TimedNote][] = [];
     for (const note of tick.notes) {
       const timed = { note, time: at * beat + note.offsetSec };
+      const line = note.track === 'bass' ? bass : melody;
       if (note.track === 'chords') chord.push(timed);
-      else {
-        const track = note.track === 'bass' ? bass : melody;
-        if (track) addNote(track, timed);
-      }
+      else if (line) lines.push([line, timed]);
     }
 
     const { bend } = tick;
@@ -201,35 +208,47 @@ export function buildSongMidi(
           automationAt(depthLane, at + beatInNote),
         ));
     const bent = bend.enabled && (!!depth || bend.depth > 0);
-    const strike = (notes: readonly TimedNote[], voice: number) =>
+    const together = bendMode(bend) === 'global' && bendTuning(bend) !== 'key';
+    const strike = (
+      notes: readonly TimedNote[],
+      voice: number,
+      channel?: ChordChannel,
+    ) =>
       attacks.push({
         key: !bent
           ? 'unbent'
-          : bend.mode === 'global'
+          : together
             ? 'global'
             : `${index}:${voice}`,
         notes,
+        channel,
         start: Math.min(...notes.map((n) => toTicks(n.time))),
         end: Math.max(
           ...notes.map((n) => toTicks(n.time + n.note.durationSec)),
         ),
         curve: (durationBeats) =>
-          sampleBend(
-            bend,
-            {
-              startBeat: bend.mode === 'global' ? at : tick.step / 4,
-              durationBeats,
-              voice,
-              seed: state.humanize.seed,
-            },
+          noteBend(bend, {
+            track: notes[0].note.track,
+            midi: notes[0].note.midi,
+            chord: chord.map((n) => n.note.midi),
+            voice,
+            songBeat: at,
+            sectionBeat: tick.step / 4,
+            durationBeats,
+            key: state.key,
+            bpm: safeBpm,
+            seed: state.humanize.seed,
             depth,
-          ),
+          }),
       });
     if (chord.length && channels.length) {
-      if (bent && bend.mode === 'mpe')
+      // In key every note travels its own distance, so each needs its own channel.
+      if (bent && (bend.mode === 'mpe' || bendTuning(bend) === 'key') && !together)
         chord.forEach((timed, voice) => strike([timed], voice));
       else strike(chord, 0);
     }
+
+    for (const [channel, timed] of lines) strike([timed], 0, channel);
 
     if (tick.drums && drums)
       for (const hit of drumHits(tick.drums, tick.step, safeBpm, {
@@ -248,7 +267,8 @@ export function buildSongMidi(
   // Swing can push an attack past the one on the next sixteenth.
   attacks.sort((a, b) => a.start - b.start);
   for (const attack of attacks) {
-    const channel = pickChannel(channels, attack, openChannel);
+    const channel =
+      attack.channel ?? pickChannel(channels, attack, openChannel);
     const { key, start } = attack;
     // A shared curve has to last until the longest of its notes ends.
     const end =
@@ -259,7 +279,7 @@ export function buildSongMidi(
     for (const timed of attack.notes) addNote(channel.track, timed);
   }
 
-  for (const { track, bends } of channels) {
+  for (const { track, bends } of [...channels, bass, melody].filter((c) => !!c)) {
     if (!bends.length) continue;
     // Centre the channel at the top, in case the last playback left it bent.
     if (!bends[0].value) bends[0].ticks = 0;

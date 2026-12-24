@@ -11,7 +11,6 @@ import type {
   Track,
   Bend,
 } from '../types/music';
-import { defaultBend } from './bend';
 import { FILL_STEPS, patterns, pickFill, type FillStep } from './drumEngine';
 import { arrange, type ScheduledNote } from './roll';
 import { parseChordSymbol, resolveProgression } from './voiceLeading';
@@ -256,14 +255,6 @@ export function arrangeSong(
       variation: 0.3,
     },
     bassStyle: 'sustain',
-    bend: {
-      ...defaultBend,
-      enabled: true,
-      shape: 'worn-tape',
-      lengthBeats: 8,
-      depth: 0.6,
-      random: 0.3,
-    },
   };
   const form: [string, readonly Track[], boolean][] = [
     ['intro', [], false],

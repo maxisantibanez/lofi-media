@@ -148,9 +148,18 @@ export interface MasterMix {
 export type Mixer = Record<Track, ChannelStripMix>;
 
 export type BendMode = 'global' | 'retrigger' | 'mpe';
+/**
+ * Where the pitch may go. `key`: chord notes glide between notes of the key.
+ * `tape`: chords, bass and melody drift together. `free`: chords follow the bare curve.
+ */
+export type BendTuning = 'key' | 'tape' | 'free';
 export interface Bend {
   enabled: boolean;
   mode: BendMode;
+  /** Missing in older files, which open as `key`. */
+  tuning?: BendTuning;
+  /** Seconds to reach the next note in `key`. */
+  glide?: number;
   shape: string;
   /** Replaces the heights of the shape's points after a manual edit. */
   heights?: number[];

@@ -61,6 +61,7 @@ const drawn = (
 });
 const bendOf = (patch: Partial<Bend>): Bend => ({
   ...defaultBend,
+  tuning: 'free',
   enabled: true,
   ...patch,
 });
@@ -444,5 +445,38 @@ describe('bend export', () => {
       [10, 9],
     ])
       expect(heard(file.tracks[0], beat * ppq)).toBeCloseTo(depth, 1);
+  });
+
+  it('gives each note its own bend in key, and bass and melody theirs on tape', () => {
+    const chord = [drawn(0, 4, 60), drawn(0, 4, 64)];
+    const inKey = new Midi(
+      buildSongMidi(
+        drawnState(chord, { tuning: 'key', shape: 'rise-hold', glide: 0.05 }),
+        'section',
+      ).toArray(),
+    );
+    const { ppq } = inKey.header;
+    // C goes up to D and E to F: two semitones and one.
+    expect(
+      chordTracks(inKey)
+        .map((t) => [t.notes[0].midi, Math.round(heard(t, 3 * ppq))])
+        .sort(),
+    ).toEqual([
+      [60, 2],
+      [64, 1],
+    ]);
+
+    const tape = new Midi(
+      buildSongMidi(
+        drawnState([...chord, { ...drawn(0, 4, 41), id: 'low', voice: 'bass' }], {
+          tuning: 'tape',
+          shape: 'rise-hold',
+          depth: 2,
+        }),
+        'section',
+      ).toArray(),
+    );
+    for (const name of ['Chords', 'Bass'])
+      expect(heard(tape.tracks.find((t) => t.name === name)!, 3 * ppq)).toBeCloseTo(2, 1);
   });
 });

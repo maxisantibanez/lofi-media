@@ -79,6 +79,7 @@ src/
 
 ### 4.6 Bend de acordes
 - `bend.ts` es la única fuente de la curva: la usan la pantalla, el sintetizador y el MIDI.
+- Afinación: **In key** (cada nota se detiene en notas de la tonalidad y pasa de una a otra con un glide corto), **Tape** (acordes, bajo y melodía se mueven juntos) y **Free** (la curva tal cual, solo en los acordes). Los archivos sin este dato abren en In key.
 - Modos: Global (una curva continua para toda la canción), Retrigger (reinicia en cada ataque) y MPE (una curva por nota).
 
 ### 4.7 Sonidos

@@ -15,7 +15,7 @@ import {
   fromNormal,
   parseFxKey,
 } from './automation';
-import { MAX_BEND_DEPTH, sampleBend } from './bend';
+import { MAX_BEND_DEPTH, bendMode, noteBend } from './bend';
 import { DustyKit } from './dustyKit';
 import { drumHits } from './drumEngine';
 import { clamp, makeSoftClipCurve, setGainAt } from './fx/dspUtils';
@@ -338,6 +338,7 @@ class AudioEngine {
         this.kit?.hit(hit.channel, time + hit.offsetSec, hit.velocity);
     }
     const depthLane = inSong ? this.timeline.lanes.get('bend:depth') : undefined;
+    const chord = tick.notes.flatMap((n) => (n.track === 'chords' ? [n.midi] : []));
     let voice = 0;
     for (const ev of tick.notes) {
       const args = [
@@ -346,27 +347,28 @@ class AudioEngine {
         time + ev.offsetSec,
         ev.velocity,
       ] as const;
-      const curve =
-        ev.track === 'chords'
-          ? sampleBend(
-              tick.bend,
-              {
-                startBeat: tick.bend.mode === 'global' ? index / 4 : tick.step / 4,
-                durationBeats: (ev.durationSec * state.bpm) / 60,
-                voice: voice++,
-                seed: state.humanize.seed,
-              },
-              depthLane &&
-                ((beat) =>
-                  fromNormal(
-                    { min: 0, max: MAX_BEND_DEPTH },
-                    automationAt(depthLane, index / 4 + beat),
-                  )),
-            )
-          : null;
+      const curve = noteBend(tick.bend, {
+        track: ev.track,
+        midi: ev.midi,
+        chord,
+        voice: ev.track === 'chords' ? voice++ : 0,
+        songBeat: index / 4,
+        sectionBeat: tick.step / 4,
+        durationBeats: (ev.durationSec * state.bpm) / 60,
+        key: state.key,
+        bpm: state.bpm,
+        seed: state.humanize.seed,
+        depth:
+          depthLane &&
+          ((beat) =>
+            fromNormal(
+              { min: 0, max: MAX_BEND_DEPTH },
+              automationAt(depthLane, index / 4 + beat),
+            )),
+      });
       const synth = this.synths.get(ev.track);
       if (curve) {
-        const startsAt = tick.bend.mode === 'global' ? index / 4 : 0;
+        const startsAt = bendMode(tick.bend) === 'global' ? index / 4 : 0;
         this.bendClock = {
           time,
           offset: startsAt,
@@ -442,7 +444,7 @@ class AudioEngine {
     if (now < time || now > until) return null;
     const { bend, bpm } = useLabStore.getState();
     const turns = (offset + ((now - time) * bpm) / 60) / bend.lengthBeats;
-    return bend.mode === 'global' ? turns % 1 : Math.min(1, turns);
+    return bendMode(bend) === 'global' ? turns % 1 : Math.min(1, turns);
   }
 
   /** Position in the song; a looping section is shown on its selected block. */
@@ -907,18 +909,18 @@ class AudioEngine {
     for (const ev of events) {
       const dur = Math.min(ev.durationSec, longest);
       const t = now + ev.offsetSec;
-      const curve =
-        ev.track === 'chords'
-          ? sampleBend(
-              bend,
-              {
-                startBeat: bend.mode === 'global' ? 0 : chord.startBeat,
-                durationBeats: (dur * state.bpm) / 60,
-                voice: voice++,
-                seed: state.humanize.seed,
-              },
-            )
-          : null;
+      const curve = noteBend(bend, {
+        track: ev.track,
+        midi: ev.midi,
+        chord: chord.voicingMidis,
+        voice: ev.track === 'chords' ? voice++ : 0,
+        songBeat: 0,
+        sectionBeat: chord.startBeat,
+        durationBeats: (dur * state.bpm) / 60,
+        key: state.key,
+        bpm: state.bpm,
+        seed: state.humanize.seed,
+      });
       const voiceBend: VoiceBend | null = curve && { curve, durationSec: dur };
       if (curve) this.bendClock = { time: now, offset: 0, until: now + dur };
       this.synths
