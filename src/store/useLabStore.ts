@@ -10,6 +10,7 @@ import {
   getSynthPreset,
   normalizeSynthPatch,
 } from '../data/synthPresets';
+import { DEFAULT_KIT, DRUM_KITS } from '../engine/drumKits';
 import { defaultDrums, patterns } from '../engine/drumEngine';
 import {
   FX_PLUGIN_LIST,
@@ -127,6 +128,7 @@ export interface LabState extends SerializedLabState {
   countingIn: boolean;
   setBend: (patch: Partial<Bend>) => void;
   setBassStyle: (style: BassStyle) => void;
+  setDrumKit: (id: string) => void;
   generate: (settings: GeneratorSettings) => void;
   setRoll: (track: 'chords' | 'melody', notes: PianoRollNote[] | null) => void;
   setMelody: (patch: Partial<Melody>) => void;
@@ -452,6 +454,7 @@ function presetToInitialState(preset: Preset): SerializedLabState {
     ...verse,
     song: arrangeSong(verse, preset.groove?.chorus),
     mix: cloneMix(defaultMix),
+    drumKit: preset.drumKit ?? DEFAULT_KIT,
     masterMix: { ...defaultMasterMix },
     fxRack: createDefaultFxRack(fx),
     synths: preset.sounds
@@ -500,6 +503,7 @@ export function extractSerializableState(
     customChordNotes: state.customChordNotes ?? null,
     drums: state.drums,
     mix: cloneMix(state.mix),
+    drumKit: state.drumKit,
     masterMix: { ...state.masterMix },
     fxRack: cloneFxRack(state.fxRack),
     synths: cloneSynths(state.synths),
@@ -1033,9 +1037,13 @@ export function readLabState(parsed: unknown): SerializedLabState | null {
     if (!content || !song) return null;
     const mixState = readMixState(parsed, cleanFx, content.melody.instrument);
     if (!mixState) return null;
+    const drumKit = parsed.drumKit ?? DEFAULT_KIT;
+    if (typeof drumKit !== 'string' || !DRUM_KITS.some((k) => k.id === drumKit))
+      return null;
     return {
       ...content,
       ...mixState,
+      drumKit,
       song,
       bpm: Math.round(clamp(parsed.bpm, MIN_BPM, MAX_BPM)),
       key: parsed.key.slice(0, 32) || 'C Major',
@@ -1201,6 +1209,7 @@ export const useLabStore = create<LabState>((set, get) => ({
   countingIn: false,
   setBend: (patch) => set((s) => ({ bend: { ...s.bend, ...patch } })),
   setBassStyle: (bassStyle) => set({ bassStyle }),
+  setDrumKit: (drumKit) => set({ drumKit }),
   setRoll: (track, notes) =>
     set((s) =>
       track === 'chords'

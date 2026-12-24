@@ -86,6 +86,7 @@ export interface Preset {
     readonly chorus: string;
     readonly bass: BassStyle;
   };
+  readonly drumKit?: string;
   readonly sounds?: {
     readonly chords: string;
     readonly melody: string;
@@ -195,6 +196,7 @@ export interface Song {
 
 export interface SerializedLabState extends SectionContent {
   readonly song: Song;
+  readonly drumKit: string;
   readonly mix: Mixer;
   readonly masterMix: MasterMix;
   readonly fxRack: FxRackState;

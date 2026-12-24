@@ -55,6 +55,7 @@ export function parseProject(text: string): Project | null {
           customChordNotes: null,
           bassStyle: state?.bassStyle,
           bend: state?.bend,
+          drumKit: state?.drumKit,
           song: state?.song,
           ...file.state,
         },

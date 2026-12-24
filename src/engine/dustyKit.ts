@@ -1,14 +1,7 @@
 import * as Tone from 'tone';
 import { useLabStore } from '../store/useLabStore';
 import { channels, type Channel } from '../types/music';
-
-export const DEFAULT_LOFI_KIT_URLS: Record<Channel, string> = {
-  KICK: '/samples/lofi-kit/kick.wav',
-  SNARE: '/samples/lofi-kit/snare.wav',
-  RIM: '/samples/lofi-kit/rim.wav',
-  CH: '/samples/lofi-kit/ch.wav',
-  OH: '/samples/lofi-kit/oh.wav',
-};
+import { DEFAULT_KIT, getDrumKit } from './drumKits';
 
 interface Hit {
   readonly source: AudioBufferSourceNode;
@@ -20,7 +13,7 @@ interface Hit {
 
 const FADE_OUT = 0.005;
 const CUSTOM_LEVEL = 10 ** (-6 / 20);
-const DEFAULT_LEVEL = 10 ** (-5 / 20);
+const KIT_LEVEL = 10 ** (-5 / 20);
 
 async function decode(url: string): Promise<AudioBuffer> {
   const buffer = await new Tone.ToneAudioBuffer().load(url);
@@ -59,13 +52,18 @@ export class DustyKit {
     volume: -26,
     envelope: { attack: 0.002, decay: 0.33, release: 0.03 },
   });
-  private defaultSamples = new Map<Channel, AudioBuffer>();
+  private kitSamples = new Map<Channel, AudioBuffer>();
+  private decoded = new Map<string, AudioBuffer>();
+  private wanted = '';
   private samples = new Map<Channel, AudioBuffer>();
   private hits = new Map<Channel, Set<Hit>>();
   private pending = new Map<Channel, string>();
   private disposed = false;
 
-  constructor(private output: Tone.Gain) {
+  constructor(
+    private output: Tone.Gain,
+    kit = DEFAULT_KIT,
+  ) {
     this.kick.chain(this.low, output);
     this.body.connect(output);
     this.noise.connect(output);
@@ -73,16 +71,31 @@ export class DustyKit {
     this.closed.connect(this.high);
     this.open.connect(this.high);
     this.high.connect(output);
-    void this.preloadDefaults();
+    void this.setKit(kit);
   }
 
-  private async preloadDefaults(): Promise<void> {
-    await Promise.allSettled(
+  /** Switches kits once every sound is decoded; the previous one plays until then. */
+  async setKit(id: string): Promise<void> {
+    if (id === this.wanted) return;
+    this.wanted = id;
+    const { urls } = getDrumKit(id);
+    const decoded = await Promise.all(
       channels.map(async (channel) => {
-        const sample = await decode(DEFAULT_LOFI_KIT_URLS[channel]);
-        if (!this.disposed) this.defaultSamples.set(channel, sample);
+        const url = urls[channel];
+        try {
+          const sample = this.decoded.get(url) ?? (await decode(url));
+          this.decoded.set(url, sample);
+          return [channel, sample] as const;
+        } catch {
+          return null;
+        }
       }),
     );
+    if (this.disposed || this.wanted !== id) return;
+    // A sound that failed to load keeps the one from the previous kit.
+    for (const entry of decoded) if (entry) this.kitSamples.set(...entry);
+    // Allow another try if the network failed.
+    if (decoded.includes(null)) this.wanted = '';
   }
 
   /**
@@ -129,11 +142,11 @@ export class DustyKit {
     if (channel === 'CH') this.cut('OH', time);
 
     const custom = this.samples.get(channel);
-    const sample = custom ?? this.defaultSamples.get(channel);
+    const sample = custom ?? this.kitSamples.get(channel);
     if (sample) {
       // Samples were levelled for a normal hit, which is 0.8.
       const trim = Math.max(0.05, velocity) / 0.8;
-      const level = custom ? CUSTOM_LEVEL : DEFAULT_LEVEL;
+      const level = custom ? CUSTOM_LEVEL : KIT_LEVEL;
       this.play(channel, sample, time, level * trim);
       return;
     }
@@ -197,7 +210,8 @@ export class DustyKit {
     this.reset();
     for (const [channel, hits] of this.hits)
       for (const hit of hits) this.release(channel, hit);
-    this.defaultSamples.clear();
+    this.kitSamples.clear();
+    this.decoded.clear();
     for (const node of [
       this.kick,
       this.low,

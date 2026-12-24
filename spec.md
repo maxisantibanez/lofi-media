@@ -84,6 +84,8 @@ src/
 ### 4.7 Sonidos
 - 42 presets de fábrica: 17 de acordes, 15 de melodía y 10 de bajo. Las guitarras y bajos de cuerda usan un modelo de cuerda pulsada (`pluckedString.ts`), sin samples externos.
 
+- Siete kits de batería (`drumKits.ts`): Lo-Fi, Hip-Hop, House y Techno, más tres variantes con clap en la pista de caja. El kit es del proyecto entero; las muestras propias lo sustituyen solo en esa sesión.
+
 ### 4.8 Exportación MIDI (`midiExporter.ts`)
 - Archivo Formato 1 con el BPM y 4/4 en la cabecera. Exporta lo que reproduce el transporte: la canción o la sección.
 - Pistas `Chords` y `Bass` siempre; `Melody` y `Drums` (canal 10) si contienen notas. Las notas que necesitan curvas de bend distintas a la vez usan pistas y canales adicionales.

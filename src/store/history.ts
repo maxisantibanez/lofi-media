@@ -8,6 +8,7 @@ const KEYS = [
   'customChordNotes',
   'melody',
   'drums',
+  'drumKit',
   'bassStyle',
   'bend',
   'song',

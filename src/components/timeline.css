@@ -558,7 +558,11 @@ header {
 }
 .drum-controls .phrase-controls .fields {
   flex: 1 0 100%;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.drum-controls .phrase-controls .fields label:first-child {
+  grid-column: 1 / -1;
 }
 .drum-controls .phrase-controls .dial {
   width: 26%;

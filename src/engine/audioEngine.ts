@@ -385,7 +385,10 @@ class AudioEngine {
   }
 
   private getKit() {
-    return (this.kit ??= new DustyKit(this.buses.get('drums')!));
+    return (this.kit ??= new DustyKit(
+      this.buses.get('drums')!,
+      useLabStore.getState().drumKit,
+    ));
   }
 
   async loadSample(channel: Channel, file: File) {
@@ -609,6 +612,8 @@ class AudioEngine {
       )
         this.compile();
       if (!this.initialized) return;
+      if (state.drumKit !== prevState.drumKit)
+        void this.kit?.setKit(state.drumKit);
       if (state.playMode !== prevState.playMode && state.isPlaying) {
         const block = placeBlocks(state).find(
           (b) => b.block.id === state.selectedBlockId,

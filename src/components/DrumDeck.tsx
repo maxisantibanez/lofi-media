@@ -6,6 +6,7 @@ import {
 } from 'react';
 import { audioEngine } from '../engine/audioEngine';
 import { mapDrumFile, patterns } from '../engine/drumEngine';
+import { DRUM_KITS, getDrumKit } from '../engine/drumKits';
 import { useLabStore } from '../store/useLabStore';
 import { channels, type Channel } from '../types/music';
 import { KnobControl } from './KnobControl';
@@ -53,6 +54,8 @@ export function DrumDeck({ children }: PropsWithChildren) {
   const drums = useLabStore((s) => s.drums);
   const names = useLabStore((s) => s.sampleNames);
   const setDrums = useLabStore((s) => s.setDrums);
+  const drumKit = useLabStore((s) => s.drumKit);
+  const setDrumKit = useLabStore((s) => s.setDrumKit);
   const [page, setPage] = useState(0);
   const bars = drums.pattern.KICK.length / 16;
   const bar = Math.min(page, bars - 1);
@@ -127,6 +130,28 @@ export function DrumDeck({ children }: PropsWithChildren) {
         </div>
         <div className="phrase-controls">
           <div className="fields">
+            <label title="One kit for the whole song">
+              Kit
+              <select
+                value={drumKit}
+                onChange={(e) => {
+                  // Loaded files would hide the sounds of the chosen kit.
+                  audioEngine.resetSamples();
+                  setDrumKit(e.target.value);
+                  notify('');
+                }}
+              >
+                {[...new Set(DRUM_KITS.map((k) => k.group))].map((group) => (
+                  <optgroup key={group} label={group}>
+                    {DRUM_KITS.filter((k) => k.group === group).map((k) => (
+                      <option key={k.id} value={k.id}>
+                        {k.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+            </label>
             <label>
               Pattern
               <select
@@ -198,7 +223,7 @@ export function DrumDeck({ children }: PropsWithChildren) {
           {message ||
             (Object.keys(names).length
               ? 'Custom samples / local only'
-              : 'Default Lo-Fi Drumkit')}
+              : `${getDrumKit(drumKit).name} kit`)}
         </small>
         <div className="rail">
           {picker('Load folder', undefined, true)}
@@ -211,7 +236,7 @@ export function DrumDeck({ children }: PropsWithChildren) {
               notify('');
             }}
           >
-            Reset to Default Kit
+            Clear my samples
           </button>
         </div>
       </section>
