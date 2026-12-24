@@ -10,6 +10,23 @@ export const DEFAULT_LOFI_KIT_URLS: Record<Channel, string> = {
   OH: '/samples/lofi-kit/oh.wav',
 };
 
+interface Hit {
+  readonly source: AudioBufferSourceNode;
+  readonly gain: GainNode;
+  readonly level: number;
+  readonly startedAt: number;
+  cutAt: number;
+}
+
+const FADE_OUT = 0.005;
+const CUSTOM_LEVEL = 10 ** (-6 / 20);
+const DEFAULT_LEVEL = 10 ** (-5 / 20);
+
+async function decode(url: string): Promise<AudioBuffer> {
+  const buffer = await new Tone.ToneAudioBuffer().load(url);
+  return buffer.get()!;
+}
+
 export class DustyKit {
   private low = new Tone.Filter(1200, 'lowpass');
   private high = new Tone.Filter(6200, 'highpass');
@@ -42,8 +59,9 @@ export class DustyKit {
     volume: -26,
     envelope: { attack: 0.002, decay: 0.33, release: 0.03 },
   });
-  private defaultPlayers = new Map<Channel, Tone.Player>();
-  private players = new Map<Channel, Tone.Player>();
+  private defaultSamples = new Map<Channel, AudioBuffer>();
+  private samples = new Map<Channel, AudioBuffer>();
+  private hits = new Map<Channel, Set<Hit>>();
   private pending = new Map<Channel, string>();
   private disposed = false;
 
@@ -61,58 +79,81 @@ export class DustyKit {
   private async preloadDefaults(): Promise<void> {
     await Promise.allSettled(
       channels.map(async (channel) => {
-        const player = new Tone.Player({ volume: -5, fadeOut: 0.005 });
-        try {
-          await player.load(DEFAULT_LOFI_KIT_URLS[channel]);
-          if (this.disposed) {
-            player.dispose();
-            return;
-          }
-          player.connect(this.output);
-          this.defaultPlayers.set(channel, player);
-        } catch {
-          player.dispose();
-        }
+        const sample = await decode(DEFAULT_LOFI_KIT_URLS[channel]);
+        if (!this.disposed) this.defaultSamples.set(channel, sample);
       }),
     );
   }
 
-  hit(channel: Channel, time: number) {
-    if (channel === 'CH') {
-      const customOh = this.players.get('OH');
-      if (customOh?.loaded) customOh.stop(time);
-      const defaultOh = this.defaultPlayers.get('OH');
-      if (defaultOh?.loaded) defaultOh.stop(time);
-    }
+  /**
+   * Tone.Player frees its nodes in requestIdleCallback, which a hidden tab barely runs,
+   * so samples go through plain sources that clean up as soon as they end.
+   */
+  private play(channel: Channel, sample: AudioBuffer, time: number, level: number) {
+    this.cut(channel, time);
+    const ctx = Tone.getContext();
+    const source = ctx.createBufferSource();
+    const gain = ctx.createGain();
+    source.buffer = sample;
+    gain.gain.setValueAtTime(level, time);
+    source.connect(gain);
+    Tone.connect(gain, this.output);
+    const hit: Hit = { source, gain, level, startedAt: time, cutAt: Infinity };
+    const hits = this.hits.get(channel) ?? new Set<Hit>();
+    this.hits.set(channel, hits.add(hit));
+    source.onended = () => this.release(channel, hit);
+    source.start(time);
+  }
 
-    const custom = this.players.get(channel);
-    if (custom?.loaded) {
-      custom.start(time);
-      return;
-    }
+  private release(channel: Channel, hit: Hit) {
+    hit.source.onended = null;
+    hit.source.disconnect();
+    hit.gain.disconnect();
+    this.hits.get(channel)?.delete(hit);
+  }
 
-    const defaultSample = this.defaultPlayers.get(channel);
-    if (defaultSample?.loaded) {
-      defaultSample.start(time);
+  /** Fades out whatever a channel is still playing at that moment. */
+  private cut(channel: Channel, time: number) {
+    for (const hit of this.hits.get(channel) ?? []) {
+      if (hit.startedAt >= time || hit.cutAt <= time) continue;
+      hit.cutAt = time;
+      const { gain } = hit.gain;
+      gain.cancelScheduledValues(time);
+      gain.setValueAtTime(hit.level, time);
+      gain.linearRampToValueAtTime(0, time + FADE_OUT);
+      hit.source.stop(time + FADE_OUT);
+    }
+  }
+
+  hit(channel: Channel, time: number, velocity = 0.8) {
+    if (channel === 'CH') this.cut('OH', time);
+
+    const custom = this.samples.get(channel);
+    const sample = custom ?? this.defaultSamples.get(channel);
+    if (sample) {
+      // Samples were levelled for a normal hit, which is 0.8.
+      const trim = Math.max(0.05, velocity) / 0.8;
+      const level = custom ? CUSTOM_LEVEL : DEFAULT_LEVEL;
+      this.play(channel, sample, time, level * trim);
       return;
     }
 
     switch (channel) {
       case 'KICK':
-        this.kick.triggerAttackRelease('C1', 0.16, time);
+        this.kick.triggerAttackRelease('C1', 0.16, time, velocity);
         break;
       case 'SNARE':
-        this.body.triggerAttackRelease('D3', 0.09, time);
-        this.noise.triggerAttackRelease(0.12, time);
+        this.body.triggerAttackRelease('D3', 0.09, time, velocity);
+        this.noise.triggerAttackRelease(0.12, time, velocity);
         break;
       case 'RIM':
-        this.rim.triggerAttackRelease('G5', 0.04, time);
+        this.rim.triggerAttackRelease('G5', 0.04, time, velocity);
         break;
       case 'CH':
-        this.closed.triggerAttackRelease(280, 0.04, time);
+        this.closed.triggerAttackRelease(280, 0.04, time, velocity);
         break;
       case 'OH':
-        this.open.triggerAttackRelease(240, 0.26, time);
+        this.open.triggerAttackRelease(240, 0.26, time, velocity);
         break;
     }
   }
@@ -120,42 +161,43 @@ export class DustyKit {
   async load(channel: Channel, file: File) {
     const url = URL.createObjectURL(file);
     this.pending.set(channel, url);
-    const player = new Tone.Player({ volume: -6, fadeOut: 0.005 });
     try {
-      await player.load(url);
+      const sample = await decode(url);
       // A reset or newer file may have won while decoding.
       if (this.disposed || this.pending.get(channel) !== url) return;
-      player.connect(this.output);
-      this.players.get(channel)?.dispose();
-      this.players.set(channel, player);
+      this.samples.set(channel, sample);
       useLabStore.setState((s) => ({
         sampleNames: { ...s.sampleNames, [channel]: file.name },
       }));
     } finally {
-      if (this.players.get(channel) !== player) player.dispose();
       if (this.pending.get(channel) === url) this.pending.delete(channel);
-      // Tone owns the decoded buffer; the blob is no longer needed.
+      // The sample is decoded; the blob is no longer needed.
       URL.revokeObjectURL(url);
     }
   }
 
   reset() {
     this.pending.clear();
-    for (const channel of channels) this.players.get(channel)?.dispose();
-    this.players.clear();
+    for (const channel of this.samples.keys()) this.cut(channel, Tone.now());
+    this.samples.clear();
     useLabStore.setState({ sampleNames: {} });
   }
 
   stop() {
-    for (const player of this.players.values()) player.stop();
-    for (const player of this.defaultPlayers.values()) player.stop();
+    const now = Tone.now();
+    for (const [channel, hits] of this.hits) {
+      this.cut(channel, now);
+      // Hits still waiting to start never sound, so there is nothing to fade.
+      for (const hit of hits) if (hit.startedAt >= now) this.release(channel, hit);
+    }
   }
 
   dispose() {
     this.disposed = true;
     this.reset();
-    for (const player of this.defaultPlayers.values()) player.dispose();
-    this.defaultPlayers.clear();
+    for (const [channel, hits] of this.hits)
+      for (const hit of hits) this.release(channel, hit);
+    this.defaultSamples.clear();
     for (const node of [
       this.kick,
       this.low,

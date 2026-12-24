@@ -1,9 +1,29 @@
 import type { FxRackState } from './fx';
 import type { SynthState } from './synth';
 
+export const COMP_PATTERNS = [
+  'hold',
+  'push',
+  'double',
+  'syncopated',
+  'charleston',
+  'offbeat',
+  'broken',
+] as const;
+export type CompPattern = (typeof COMP_PATTERNS)[number];
+
+export const BASS_STYLES = [
+  'sustain',
+  'pulse',
+  'octaves',
+  'syncopated',
+  'walking',
+] as const;
+export type BassStyle = (typeof BASS_STYLES)[number];
+
 export interface ChordSlot {
   readonly locked?: boolean;
-  readonly compPattern?: 'hold' | 'push' | 'double' | 'syncopated';
+  readonly compPattern?: CompPattern;
   readonly id: string;
   readonly symbol: string;
   readonly beats: number;
@@ -61,6 +81,16 @@ export interface Preset {
   readonly slots: readonly ChordSlot[];
   readonly humanize?: Partial<HumanizeParams>;
   readonly fx?: Partial<FxParams>;
+  readonly groove?: {
+    readonly verse: string;
+    readonly chorus: string;
+    readonly bass: BassStyle;
+  };
+  readonly sounds?: {
+    readonly chords: string;
+    readonly melody: string;
+    readonly bass: string;
+  };
 }
 
 export type MelodyInstrumentId =
@@ -97,7 +127,10 @@ export interface Drums {
   enabled: boolean;
   drumSwing: number;
   snareLaybackMs: number;
+  /** One digit per sixteenth: 0 rest, 1 hit, 2 ghost, 3 accent. Whole bars, up to four. */
   pattern: Record<Channel, string>;
+  variation?: number;
+  fillEvery?: number;
 }
 export const tracks = ['chords', 'bass', 'melody', 'drums'] as const;
 export type Track = (typeof tracks)[number];
@@ -113,10 +146,55 @@ export interface MasterMix {
 }
 export type Mixer = Record<Track, ChannelStripMix>;
 
-export interface SerializedLabState {
+export type BendMode = 'global' | 'retrigger' | 'mpe';
+export interface Bend {
+  enabled: boolean;
+  mode: BendMode;
+  shape: string;
+  /** Replaces the heights of the shape's points after a manual edit. */
+  heights?: number[];
+  lengthBeats: number;
+  cycles: number;
+  /** Semitones reached by a point at full height. */
+  depth: number;
+  chance: number;
+  random: number;
+}
+
+export interface SectionContent {
+  readonly slots: readonly ChordSlot[];
   readonly customChordNotes?: PianoRollNote[] | null;
   readonly melody: Melody;
   readonly drums: Drums;
+  readonly bassStyle: BassStyle;
+  readonly bend: Bend;
+}
+/** The section being edited has no content here: it lives at the top level of the state. */
+export interface SongSection {
+  readonly id: string;
+  readonly name: string;
+  readonly content?: SectionContent;
+}
+export interface AutomationPoint {
+  readonly beat: number;
+  readonly value: number;
+}
+export interface SongBlock {
+  readonly id: string;
+  readonly sectionId: string;
+  readonly muted: readonly Track[];
+  readonly fill: boolean;
+  /** Normalized values, with beats counted from the start of the block. */
+  readonly automation: Readonly<Record<string, readonly AutomationPoint[]>>;
+}
+export interface Song {
+  readonly activeId: string;
+  readonly sections: readonly SongSection[];
+  readonly blocks: readonly SongBlock[];
+}
+
+export interface SerializedLabState extends SectionContent {
+  readonly song: Song;
   readonly mix: Mixer;
   readonly masterMix: MasterMix;
   readonly fxRack: FxRackState;

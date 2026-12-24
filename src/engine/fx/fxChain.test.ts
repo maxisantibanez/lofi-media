@@ -279,4 +279,32 @@ describe('FX plugin registry & dynamic chain engine', () => {
     }
     expect(FX_PLUGINS.bitcrusher.category).toBe('LO-FI TEXTURE');
   });
+
+  it('drops automated values with the plugin they belong to', () => {
+    const engine = new FxChainEngine();
+    const tape = { ...createFxInstance('tape', 'reused'), id: 'reused' };
+    const clipper = { ...createFxInstance('soft-clipper', 'reused'), id: 'reused' };
+    const chains = (
+      engine as unknown as {
+        chains: Map<string, { automated: Map<string, Record<string, number>> }>;
+      }
+    ).chains;
+    const { automated } = chains.get('chords')!;
+
+    engine.syncBus('chords', [tape], 80);
+    engine.automate('chords', 'reused', 'wow', 0.9);
+    expect(automated.get('reused')).toEqual({ wow: 0.9 });
+    engine.syncBus('chords', [clipper], 80);
+    expect(automated.has('reused')).toBe(false);
+
+    engine.automate('chords', 'reused', 'drive', 0.7);
+    engine.syncBus('chords', [], 80);
+    expect(automated.has('reused')).toBe(false);
+
+    // Lanes hand their values back a moment later, when the plugin may be gone.
+    automated.set('reused', { wow: 0.9 });
+    engine.automate('chords', 'reused', 'wow', null);
+    expect(automated.has('reused')).toBe(false);
+    engine.dispose();
+  });
 });

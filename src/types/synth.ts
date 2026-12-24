@@ -9,6 +9,12 @@ export const WAVETABLE_IDS = [
   'organ',
   'bell',
   'vocal',
+  'digital',
+  'glass',
+  'choir',
+  'nylon',
+  'electric',
+  'muted',
 ] as const;
 export type WavetableId = (typeof WAVETABLE_IDS)[number];
 

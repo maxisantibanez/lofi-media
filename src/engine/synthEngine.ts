@@ -16,6 +16,14 @@ import {
   resolveMacros,
   type EffectiveSynthParams,
 } from './synthMath';
+import {
+  STRING_MODELS,
+  getStringBuffer,
+  missingStringBuffers,
+  pluckBrightness,
+  stringRoot,
+  warmStrings,
+} from './pluckedString';
 import { getCachedPeriodicWave } from './wavetables';
 
 interface RawContextLike {
@@ -26,12 +34,19 @@ interface RawContextLike {
   createStereoPanner?: () => StereoPannerNode;
   createWaveShaper?: () => WaveShaperNode;
   createBufferSource?: () => AudioBufferSourceNode;
+  createConstantSource?: () => ConstantSourceNode;
   createBuffer?: (ch: number, len: number, sr: number) => AudioBuffer;
   createPeriodicWave?: (
     real: Float32Array,
     imag: Float32Array,
     constraints?: PeriodicWaveConstraints,
   ) => PeriodicWave;
+}
+
+/** Pitch curve of one note, in semitones, stretched over its duration. */
+export interface VoiceBend {
+  readonly curve: Float32Array<ArrayBuffer>;
+  readonly durationSec: number;
 }
 
 interface ActiveVoice {
@@ -46,6 +61,7 @@ interface ActiveVoice {
   preview: boolean;
   readonly releaseSec: number;
   readonly pitchTargets: Array<OscillatorNode & { dataset?: Record<string, string> }>;
+  readonly strings: readonly { source: AudioBufferSourceNode; transpose: number }[];
   readonly biquadTargets: BiquadFilterNode[];
   readonly baseCutoffHz: number;
   readonly baseBiquadFreq: (midi: number) => {
@@ -117,6 +133,8 @@ export class ModularPolySynth {
   private lastMonoMidi: number | null = null;
   private silenced = false;
   private disposed = false;
+  private dying: ActiveVoice[] = [];
+  private dyingTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
     track: SynthTrackId,
@@ -160,6 +178,61 @@ export class ModularPolySynth {
       );
     }
     this.preGain.chain(this.chorus, this.outGain, destination);
+    this.warm();
+  }
+
+  private warm(): void {
+    const { oscA, oscB } = this.patch;
+    warmStrings(
+      this.ctx,
+      this.patch,
+      () => !this.disposed && this.patch.oscA === oscA && this.patch.oscB === oscB,
+    );
+  }
+
+  /** Returns a lister of the string buffers a note still needs, or null without strings. */
+  planStrings() {
+    const { patch, ctx } = this;
+    const eff = resolveMacros(patch);
+    const oscs = [
+      { cfg: patch.oscA, wtPos: eff.oscAWtPos, level: patch.oscA.level },
+      { cfg: patch.oscB, wtPos: eff.oscBWtPos, level: eff.oscBLevel },
+    ].filter(
+      ({ cfg, level }) =>
+        cfg.enabled && level > 0.001 && STRING_MODELS[cfg.wavetable],
+    );
+    if (
+      !oscs.length ||
+      typeof ctx.createBuffer !== 'function' ||
+      typeof ctx.createBufferSource !== 'function'
+    )
+      return null;
+    // A random route picks its brightness at the attack, so its whole range has to be ready.
+    const extremes = patch.modMatrix.some(
+      (r) => r.source === 'random' && r.destination === 'wtPos',
+    )
+      ? [-1, 1]
+      : [0];
+    return (midi: number, noteVelocity: number) => {
+      const velocity = clamp(noteVelocity, 0.05, 1);
+      const offsets = extremes.map(
+        (random) =>
+          computeModOffsets(patch.modMatrix, {
+            velocity,
+            keytrack: clamp((midi - 60) / 36, -1, 1),
+            random,
+          }).wtPos,
+      );
+      return oscs.flatMap(({ cfg, wtPos }) =>
+        missingStringBuffers(
+          ctx,
+          cfg.wavetable,
+          midi + cfg.octave * 12 + cfg.semitone,
+          pluckBrightness(wtPos + Math.min(...offsets), velocity),
+          pluckBrightness(wtPos + Math.max(...offsets), velocity),
+        ),
+      );
+    };
   }
 
   getPatch(): SynthPatch {
@@ -173,7 +246,9 @@ export class ModularPolySynth {
       return;
     }
     const prevMode = this.patch.voicing.mode;
+    const newSound = nextPatch.oscA !== this.patch.oscA || nextPatch.oscB !== this.patch.oscB;
     this.patch = nextPatch;
+    if (newSound) this.warm();
     this.bpm = bpm;
 
     const eff = resolveMacros(nextPatch);
@@ -230,6 +305,7 @@ export class ModularPolySynth {
     time = Tone.now(),
     velocity = 0.78,
     scheduled = false,
+    bend: VoiceBend | null = null,
   ): void {
     if (this.disposed || this.silenced) return;
     if (!this.voiceSum || typeof this.ctx.createOscillator !== 'function') {
@@ -265,7 +341,7 @@ export class ModularPolySynth {
       this.stealOldestVoice(t);
     }
 
-    const voice = this.spawnVoice(midi, vel, t);
+    const voice = this.spawnVoice(midi, vel, t, bend);
     if (voice) {
       this.activeVoices.push(voice);
       this.trackedVoices.add(voice);
@@ -311,11 +387,12 @@ export class ModularPolySynth {
     time = Tone.now(),
     velocity = 0.78,
     source: 'sequence' | 'preview' | 'tap' = 'sequence',
+    bend: VoiceBend | null = null,
   ): void {
     if (this.disposed || this.silenced) return;
     const t = Math.max(this.audioTime(), time);
     const dur = Math.max(0.02, durationSec);
-    this.triggerAttack(note, t, velocity, true);
+    this.triggerAttack(note, t, velocity, true, bend);
     const created = this.activeVoices[this.activeVoices.length - 1];
     const midi = noteToMidi(note);
     if (created && created.midi === midi) {
@@ -363,23 +440,27 @@ export class ModularPolySynth {
     setGainAt(this.preGain, 0, now);
     setGainAt(this.outGain, 0, now);
 
-    const copy = [...this.trackedVoices];
+    this.dying.push(...this.trackedVoices);
     this.activeVoices = [];
     this.trackedVoices.clear();
-    for (const voice of copy) {
-      try {
-        voice.ampGain.gain.cancelScheduledValues(now);
-        voice.ampGain.gain.setValueAtTime(0, now);
-      } catch {
-        // ignore mock cleanup
-      }
-      voice.dispose();
-    }
+    // `now` lies ahead of the audio clock: a voice cut before the gains close would click.
+    const wait = now - this.audioTime();
+    clearTimeout(this.dyingTimer);
+    if (wait > 0)
+      this.dyingTimer = setTimeout(() => this.disposeDying(), wait * 1000 + 10);
+    else this.disposeDying();
+  }
+
+  private disposeDying(): void {
+    clearTimeout(this.dyingTimer);
+    for (const voice of this.dying) voice.dispose();
+    this.dying = [];
   }
 
   restore(): void {
     if (this.disposed || !this.silenced) return;
     this.silenced = false;
+    this.disposeDying();
     const now = Tone.now();
     setGainAt(this.preGain, 1, now);
     setGainAt(this.outGain, OUTPUT_TRIMS[this.track], now);
@@ -402,6 +483,7 @@ export class ModularPolySynth {
     if (this.disposed) return;
     this.disposed = true;
     this.silence(Tone.now());
+    this.disposeDying();
     safeDisconnect(this.voiceSum);
     safeDisconnect(this.preGain);
     safeDisconnect(this.chorus);
@@ -433,6 +515,15 @@ export class ModularPolySynth {
       osc.frequency.cancelScheduledValues(time);
       osc.frequency.setValueAtTime(osc.frequency.value || targetFreq, time);
       osc.frequency.linearRampToValueAtTime(targetFreq, time + glide);
+    }
+    for (const { source, transpose } of voice.strings) {
+      const rate = source.playbackRate;
+      rate.cancelScheduledValues(time);
+      rate.setValueAtTime(rate.value, time);
+      rate.linearRampToValueAtTime(
+        2 ** ((nextMidi + transpose) / 12),
+        time + glide,
+      );
     }
     const { cutoff } = voice.baseBiquadFreq(nextMidi);
     for (const bq of voice.biquadTargets) {
@@ -524,6 +615,7 @@ export class ModularPolySynth {
     midi: number,
     velocity: number,
     startTime: number,
+    bend: VoiceBend | null,
   ): ActiveVoice | null {
     const ctx = this.ctx;
     if (!this.voiceSum || typeof ctx.createGain !== 'function') return null;
@@ -672,7 +764,23 @@ export class ModularPolySynth {
       tremGain.connect(this.voiceSum);
     }
 
+    const bender =
+      bend && typeof ctx.createConstantSource === 'function'
+        ? trackNode(ctx.createConstantSource())
+        : null;
+    if (bender && bend) {
+      // Detune inputs add up, so one source bends every oscillator of the voice
+      // without touching its own tuning, drift or pitch LFO.
+      const cents = bend.curve.map((semitones) => semitones * 100);
+      bender.offset.value = cents[0];
+      bender.offset.setValueCurveAtTime(cents, startTime, bend.durationSec);
+      bender.start();
+      sourcesToStop.push(bender);
+    }
+
     const pitchTargets: Array<OscillatorNode & { dataset?: Record<string, string> }> = [];
+    const strings: { source: AudioBufferSourceNode; transpose: number }[] = [];
+    const detuneTargets: AudioParam[] = [];
     const spawnOsc = (
       cfg: SynthPatch['oscA'],
       effectiveWtPos: number,
@@ -682,6 +790,43 @@ export class ModularPolySynth {
       fmRatio: number,
     ) => {
       if (!cfg.enabled || effectiveLevel <= 0.001) return;
+      const output = trackNode(ctx.createGain!());
+      output.gain.setValueAtTime(effectiveLevel, startTime);
+      output.connect(toFilter ? filterBus : bypassBus);
+      const cents = cfg.fineCents + driftPitchCents + staticMods.finePitchCents;
+
+      const pluckMidi = midi + cfg.octave * 12 + cfg.semitone;
+      const pluck =
+        typeof ctx.createBufferSource === 'function'
+          ? getStringBuffer(
+              ctx,
+              cfg.wavetable,
+              pluckMidi,
+              pluckBrightness(effectiveWtPos + staticMods.wtPos, velocity),
+            )
+          : null;
+      if (pluck) {
+        const source = trackNode(ctx.createBufferSource!());
+        source.buffer = pluck;
+        const transpose = pluckMidi - stringRoot(pluckMidi) - midi;
+        source.playbackRate.setValueAtTime(2 ** ((midi + transpose) / 12), startTime);
+        // Safari has no detune on buffer sources: strings stay in tune there, without bends.
+        if (source.detune) {
+          source.detune.setValueAtTime(cents, startTime);
+          bender?.connect(source.detune);
+          detuneTargets.push(source.detune);
+        }
+        output.gain.setValueAtTime(
+          effectiveLevel * STRING_MODELS[cfg.wavetable]!.gain,
+          startTime,
+        );
+        source.connect(output);
+        source.start(startTime);
+        sourcesToStop.push(source);
+        strings.push({ source, transpose });
+        return;
+      }
+
       const osc = trackNode(
         ctx.createOscillator!(),
       ) as OscillatorNode & { dataset?: Record<string, string> };
@@ -716,10 +861,7 @@ export class ModularPolySynth {
           startTime + patch.voicing.glideSec,
         );
       }
-      osc.detune.setValueAtTime(
-        cfg.fineCents + driftPitchCents + staticMods.finePitchCents,
-        startTime,
-      );
+      osc.detune.setValueAtTime(cents, startTime);
 
       if (cfg.warpMode === 'fm' && effectiveWarp > 0.01) {
         const modOsc = trackNode(ctx.createOscillator!());
@@ -730,19 +872,19 @@ export class ModularPolySynth {
           targetFreq * clamp(effectiveWarp + staticMods.warp, 0, 1) * 1.45,
           startTime,
         );
+        bender?.connect(modOsc.detune);
         modOsc.connect(fmGain);
         fmGain.connect(osc.frequency);
         modOsc.start(startTime);
         sourcesToStop.push(modOsc);
       }
 
-      const gainNode = trackNode(ctx.createGain!());
-      gainNode.gain.setValueAtTime(effectiveLevel, startTime);
-      osc.connect(gainNode);
-      gainNode.connect(toFilter ? filterBus : bypassBus);
+      osc.connect(output);
+      bender?.connect(osc.detune);
       osc.start(startTime);
       sourcesToStop.push(osc);
       pitchTargets.push(osc);
+      detuneTargets.push(osc.detune);
     };
 
     spawnOsc(
@@ -776,9 +918,11 @@ export class ModularPolySynth {
       subGain.gain.setValueAtTime(eff.subLevel, startTime);
       subOsc.connect(subGain);
       subGain.connect(patch.filter.routing.sub ? filterBus : bypassBus);
+      bender?.connect(subOsc.detune);
       subOsc.start(startTime);
       sourcesToStop.push(subOsc);
       pitchTargets.push(subOsc);
+      detuneTargets.push(subOsc.detune);
     }
 
     if (
@@ -901,12 +1045,10 @@ export class ModularPolySynth {
           for (const bq of biquadTargets) {
             scale.connect(bq.frequency);
           }
-        } else if (route.destination === 'finePitch' && pitchTargets.length > 0) {
+        } else if (route.destination === 'finePitch' && detuneTargets.length > 0) {
           scale.gain.setValueAtTime(clamp(route.amount, -1, 1) * 140, startTime);
           riseGain.connect(scale);
-          for (const osc of pitchTargets) {
-            scale.connect(osc.detune);
-          }
+          for (const detune of detuneTargets) scale.connect(detune);
         } else if (route.destination === 'pan' && panNode) {
           scale.gain.setValueAtTime(clamp(route.amount, -1, 1), startTime);
           riseGain.connect(scale);
@@ -937,6 +1079,7 @@ export class ModularPolySynth {
       preview: false,
       releaseSec: eff.env1Release,
       pitchTargets,
+      strings,
       biquadTargets,
       baseCutoffHz: initFreq.cutoff,
       baseBiquadFreq,

@@ -2,15 +2,17 @@ import React, { useEffect, useRef, useState } from 'react';
 import { PRESETS } from '../data/presets';
 import { Library } from './Library';
 import { audioEngine } from '../engine/audioEngine';
-import { downloadMidiFile } from '../engine/midiExporter';
-import { resolveProgression } from '../engine/voiceLeading';
+import { downloadSongMidi } from '../engine/midiExporter';
+import { redo, undo, useHistory } from '../store/history';
 import {
   MAX_BPM,
   MIN_BPM,
-  buildShareUrl,
-  extractSerializableState,
+  buildShareLink,
   useLabStore,
+  type ShareLink,
 } from '../store/useLabStore';
+import { downloadProject } from '../store/projects';
+import { tracks } from '../types/music';
 
 const KEY_OPTIONS = [
   'C Major',
@@ -31,18 +33,85 @@ const KEY_OPTIONS = [
   'B Minor',
 ];
 
+/** Asks before an export that has more than one sensible answer. */
+function Choice({
+  ref,
+  title,
+  children,
+}: {
+  ref: React.RefObject<HTMLDialogElement | null>;
+  title: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <dialog
+      className="library choice panel"
+      ref={ref}
+      aria-label={title}
+      onKeyDown={(e) => e.stopPropagation()}
+    >
+      <div className="rail">
+        <h2>{title}</h2>
+        <button
+          type="button"
+          className="key"
+          onClick={() => ref.current?.close()}
+        >
+          Close
+        </button>
+      </div>
+      {children}
+    </dialog>
+  );
+}
+
+/** Bar, beat and sixteenth, written straight to the DOM on every frame. */
+function Position() {
+  const text = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    let frame = 0;
+    const draw = () => {
+      const { playMode } = useLabStore.getState();
+      const beat =
+        playMode === 'song'
+          ? audioEngine.getSongBeat()
+          : (audioEngine.getRollBeat() ?? 0);
+      const value = `${Math.floor(beat / 4) + 1}.${(Math.floor(beat) % 4) + 1}.${(Math.floor(beat * 4) % 4) + 1}`;
+      if (text.current && text.current.textContent !== value)
+        text.current.textContent = value;
+      frame = requestAnimationFrame(draw);
+    };
+    draw();
+    return () => cancelAnimationFrame(frame);
+  }, []);
+  return (
+    <div className="well position" title="Bar, beat and sixteenth">
+      <span ref={text}>1.1.1</span>
+    </div>
+  );
+}
+
 export const TransportBar: React.FC = () => {
   const bpm = useLabStore((s) => s.bpm);
   const musicalKey = useLabStore((s) => s.key);
   const activePresetId = useLabStore((s) => s.activePresetId);
-  const voiceLeading = useLabStore((s) => s.voiceLeading);
   const isPlaying = useLabStore((s) => s.isPlaying);
-  const slots = useLabStore((s) => s.slots);
+  const playMode = useLabStore((s) => s.playMode);
+  const loop = useLabStore((s) => s.loop);
+  const metronome = useLabStore((s) => s.metronome);
+  const countIn = useLabStore((s) => s.countIn);
+  const silenced = useLabStore((s) =>
+    tracks.some((t) => s.mix[t].muted || s.mix[t].solo),
+  );
+  const { canUndo, canRedo } = useHistory();
+  const midiDialog = useRef<HTMLDialogElement>(null);
+  const shareDialog = useRef<HTMLDialogElement>(null);
+  /** The reduced link on offer, or null when not even that fits. */
+  const [reduced, setReduced] = useState<ShareLink | null>(null);
 
   const setBpm = useLabStore((s) => s.setBpm);
   const setKey = useLabStore((s) => s.setKey);
   const loadPreset = useLabStore((s) => s.loadPreset);
-  const setVoiceLeading = useLabStore((s) => s.setVoiceLeading);
 
   const [notice, setNotice] = useState('');
   const timer = useRef(0);
@@ -60,28 +129,46 @@ export const TransportBar: React.FC = () => {
     void audioEngine.toggle();
   };
 
-  const handleExportMidi = () => {
-    const resolved = resolveProgression(slots, voiceLeading);
+  const exportMidi = (audibleOnly: boolean) => {
+    midiDialog.current?.close();
     const baseName = activePreset
       ? activePreset.id
       : musicalKey.toLowerCase().replace(/\s+/g, '-');
-    downloadMidiFile(
-      resolved,
-      bpm,
-      useLabStore.getState().humanize,
-      `${baseName}-${bpm}bpm.mid`,
+    downloadSongMidi(
       useLabStore.getState(),
+      playMode,
+      `${baseName}-${bpm}bpm.mid`,
+      { audibleOnly },
     );
-    notify('MIDI exported');
+    notify(playMode === 'song' ? 'Song exported as MIDI' : 'Section exported as MIDI');
   };
 
   const handleShare = async () => {
-    const state = useLabStore.getState();
-    let url:string;
-    try{
-      url=buildShareUrl(extractSerializableState(state));
-      window.history.replaceState({},'',url);
-    }catch{return notify('Use Export .hlab.json for this project.');}
+    let link: ShareLink | null = null;
+    try {
+      link = buildShareLink(useLabStore.getState());
+    } catch {
+      // The dialog then offers only the file.
+    }
+    if (link && !link.missing.length) return copyLink(link);
+    setReduced(link);
+    shareDialog.current?.showModal();
+  };
+
+  const exportProject = () => {
+    shareDialog.current?.close();
+    try {
+      downloadProject(useLabStore.getState(), activePreset?.name ?? 'Untitled');
+      notify('Project exported.');
+    } catch (e) {
+      notify(e instanceof Error ? e.message : 'Export failed.');
+    }
+  };
+
+  const copyLink = async ({ url, missing }: ShareLink) => {
+    const showInAddressBar = () => window.history.replaceState({}, '', url);
+    // Reloading a reduced link would lose sounds, so it goes there only as a last resort.
+    if (!missing.length) showInAddressBar();
     try {
       await navigator.clipboard.writeText(url);
     } catch {
@@ -91,16 +178,20 @@ export const TransportBar: React.FC = () => {
       textarea.style.opacity = '0';
       document.body.appendChild(textarea);
       textarea.select();
+      let copied = false;
       try {
-        if (!document.execCommand('copy'))
-          return notify('Copy URL from address bar');
+        copied = document.execCommand('copy');
       } catch {
-        return notify('Copy URL from address bar');
+        // Handled below, like a refused copy.
       } finally {
         textarea.remove();
       }
+      if (!copied) {
+        showInAddressBar();
+        return notify('Copy URL from address bar');
+      }
     }
-    notify(url.includes('compact=1')?'Compact link copied. Export for full settings.':'Link copied');
+    notify(missing.length ? 'Reduced link copied' : 'Link copied');
   };
 
   const handleBpmPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -150,6 +241,64 @@ export const TransportBar: React.FC = () => {
         </svg>
         {isPlaying ? 'Stop' : 'Play'}
       </button>
+      <div className="transport-tools" role="group" aria-label="Playback options">
+        <button
+          type="button"
+          className="key"
+          aria-label="Loop"
+          aria-pressed={loop.enabled}
+          disabled={playMode === 'section'}
+          onClick={() =>
+            useLabStore.setState({ loop: { ...loop, enabled: !loop.enabled } })
+          }
+          title="Loop the song, or the range drawn on the ruler [L]"
+        >
+          <svg viewBox="0 0 20 20">
+            <path d="M4 10V8a3 3 0 0 1 3-3h9m-3-3 3 3-3 3M16 10v2a3 3 0 0 1-3 3H4m3 3-3-3 3-3" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          className="key"
+          aria-label="Metronome"
+          aria-pressed={metronome}
+          onClick={() => useLabStore.setState({ metronome: !metronome })}
+          title="Metronome [C]"
+        >
+          <svg viewBox="0 0 20 20">
+            <path d="M7 3h6l3 14H4zM10 13l6-9M5 13h10" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          className="key"
+          aria-label="Count-in"
+          aria-pressed={countIn}
+          onClick={() => useLabStore.setState({ countIn: !countIn })}
+          title="Count one bar before playing"
+        >
+          1234
+        </button>
+      </div>
+      <Position />
+      <div className="play-mode" role="group" aria-label="Playback mode">
+        {(['section', 'song'] as const).map((mode) => (
+          <button
+            type="button"
+            className="key"
+            key={mode}
+            aria-pressed={playMode === mode}
+            onClick={() => useLabStore.setState({ playMode: mode })}
+            title={
+              mode === 'song'
+                ? 'Play the whole arrangement'
+                : 'Repeat only the section you are editing'
+            }
+          >
+            {mode}
+          </button>
+        ))}
+      </div>
       <div className="bpm well">
         <button aria-label="Decrease BPM" onClick={() => setBpm(bpm - 1)}>
           -
@@ -202,28 +351,95 @@ export const TransportBar: React.FC = () => {
           ))}
         </select>
       </label>
-      <button
-        className="key vl"
-        title="Voice leading"
-        aria-pressed={voiceLeading}
-        onClick={() => setVoiceLeading(!voiceLeading)}
-      >
-        <i />
-        VL {voiceLeading ? 'ON' : 'OFF'}
-      </button>
+      <div className="transport-tools" role="group" aria-label="History">
+        <button
+          type="button"
+          className="key"
+          aria-label="Undo"
+          disabled={!canUndo}
+          onClick={undo}
+          title="Undo [Ctrl+Z]"
+        >
+          <svg viewBox="0 0 20 20">
+            <path d="M7 3 3 7l4 4M3 7h8a5 5 0 0 1 0 10H7" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          className="key"
+          aria-label="Redo"
+          disabled={!canRedo}
+          onClick={redo}
+          title="Redo [Ctrl+Y]"
+        >
+          <svg viewBox="0 0 20 20">
+            <path d="m13 3 4 4-4 4m4-4H9a5 5 0 0 0 0 10h4" />
+          </svg>
+        </button>
+      </div>
       <Library />
-      <button className="key export" onClick={handleExportMidi}>
+      <button
+        className="key export"
+        onClick={() =>
+          silenced ? midiDialog.current?.showModal() : exportMidi(false)
+        }
+        aria-haspopup={silenced ? 'dialog' : undefined}
+        title={
+          silenced
+            ? `Export the ${playMode} as MIDI: everything, or only what is audible`
+            : `Export the ${playMode} as a MIDI file`
+        }
+      >
         <svg viewBox="0 0 20 20">
           <path d="M10 2v11m-5-5 5 5 5-5M2 13v5h16v-5" />
         </svg>
-        Export .mid
+        MIDI
       </button>
-      <button className="key share" onClick={handleShare}>
+      <button
+        className="key share"
+        onClick={handleShare}
+        aria-label="Share"
+        title="Copy a link to this project"
+      >
         <svg viewBox="0 0 20 20">
           <path d="M8 12l4-4M9 5l2-2a4 4 0 0 1 6 6l-2 2M11 15l-2 2a4 4 0 0 1-6-6l2-2" />
         </svg>
-        Share
       </button>
+      <Choice ref={midiDialog} title="Export MIDI">
+        <p>Some tracks are muted or soloed in the mixer.</p>
+        <div className="library-actions">
+          <button type="button" className="key" onClick={() => exportMidi(false)}>
+            Everything
+          </button>
+          <button type="button" className="key" onClick={() => exportMidi(true)}>
+            Only what is audible
+          </button>
+        </div>
+      </Choice>
+      <Choice ref={shareDialog} title="Too large for a full link">
+        <p>
+          {reduced
+            ? `A reduced link keeps the notes and the arrangement, but leaves out: ${reduced.missing.join(', ')}. Export the project file to share everything.`
+            : 'This project does not fit in a link. Export the project file to share everything.'}
+        </p>
+        <div className="library-actions">
+          <button type="button" className="key" onClick={exportProject}>
+            Export .hlab.json
+          </button>
+          {reduced && (
+            <button
+              type="button"
+              className="key"
+              onClick={() => {
+                shareDialog.current?.close();
+                void copyLink(reduced);
+              }}
+            >
+              Copy reduced link
+            </button>
+          )}
+        </div>
+      </Choice>
       <output role="status">{notice}</output>
     </header>
   );

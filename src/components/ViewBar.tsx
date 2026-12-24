@@ -15,6 +15,10 @@ export function ViewBar() {
   const mix = useLabStore((s) => s.mix);
   const masterMuted = useLabStore((s) => s.masterMix.muted);
   const keyPlay = useLabStore((s) => s.keyboardPlayEnabled);
+  const bending = useLabStore((s) => s.bend.enabled);
+  const section = useLabStore(
+    (s) => s.song.sections.find((x) => x.id === s.song.activeId)!.name,
+  );
   const solo = tracks.some((track) => mix[track].solo);
   const lamps = useRef(new Map<string, HTMLElement>());
 
@@ -32,6 +36,9 @@ export function ViewBar() {
 
   return (
     <div className="view-bar" role="navigation" aria-label="Studio navigation">
+      <strong className="view-section" title="Section open in the editors">
+        {section}
+      </strong>
       <div className="view-tabs" role="group" aria-label="Channels">
         {STUDIO_CHANNELS.map((id, index) => {
           const muted = id === 'master' ? masterMuted :
@@ -59,6 +66,7 @@ export function ViewBar() {
           {CHANNEL_VIEWS[channel].map((mode) => (
             <button type="button" className="view-tab" key={mode}
               aria-pressed={view === mode} onClick={() => selectView(mode)}>
+              {mode === 'bend' && <i data-signal={bending ? '' : undefined} />}
               {channel === 'master' ? 'MASTER FX' :
                 mode === 'main' && channel !== 'bass' ? mainLabels[channel] : mode.toUpperCase()}
             </button>

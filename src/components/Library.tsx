@@ -1,8 +1,10 @@
 import { useMemo, useRef, useState } from 'react';
+import { PRESET_GROUPS } from '../data/modernPresets';
 import { SYNTH_PRESETS_BY_TRACK } from '../data/synthPresets';
 import { audioEngine } from '../engine/audioEngine';
 import { readUserPatches, saveUserPatch } from '../store/patchLibrary';
 import {
+  downloadProject,
   makeProject,
   MAX_PROJECT_SIZE,
   parseProject,
@@ -35,11 +37,20 @@ export function InstrumentSelect({
       {![...users, ...factory].some((p) => p.id === patch.id) && (
         <option value={patch.id}>{patch.name}</option>
       )}
-      {factory.map((p) => (
-        <option key={p.id} value={p.id}>
-          {p.name}
-        </option>
-      ))}
+      {PRESET_GROUPS.map(([group, ids]) => {
+        const sounds = factory.filter((p) => ids.includes(p.id));
+        return (
+          sounds.length > 0 && (
+            <optgroup key={group} label={group}>
+              {sounds.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </optgroup>
+          )
+        );
+      })}
       {users.length > 0 && (
         <optgroup label="User Patches">
           {users.map((p) => (
@@ -95,23 +106,15 @@ export function Library({ track }: { track?: SynthTrackId }) {
         dialog.current?.close();
         return;
       }
-      const project = makeProject(state, name);
       if (download) {
-        const anchor = document.createElement('a');
-        anchor.href = URL.createObjectURL(
-          new Blob([JSON.stringify(project, null, 2)], {
-            type: 'application/json',
-          }),
-        );
-        anchor.download = `${project.name}.hlab.json`;
-        anchor.click();
-        setTimeout(() => URL.revokeObjectURL(anchor.href), 1000);
+        downloadProject(state, name);
         notify('Project exported.');
       } else {
         if (slots[selected] && !overwrite) {
           confirmOverwrite(true);
           return;
         }
+        const project = makeProject(state, name);
         saveProject(selected, project);
         setSlots(readProjects());
         confirmOverwrite(false);
@@ -120,7 +123,7 @@ export function Library({ track }: { track?: SynthTrackId }) {
     } catch (e) {
       notify(
         e instanceof DOMException
-          ? 'Storage unavailable or full.'
+          ? 'Storage unavailable or full. Export the project instead.'
           : e instanceof Error
             ? e.message
             : 'Save failed.',
@@ -134,7 +137,7 @@ export function Library({ track }: { track?: SynthTrackId }) {
         type="button"
         onClick={open}
       >
-        {track ? 'Save patch' : 'Save / Load'}
+        {track ? 'Save patch' : 'Projects'}
       </button>
       <dialog
         className="library panel"
@@ -202,10 +205,11 @@ export function Library({ track }: { track?: SynthTrackId }) {
                 e.target.value = '';
                 if (!item) return;
                 try {
-                  const project =
-                    item.size <= MAX_PROJECT_SIZE
-                      ? parseProject(await item.text())
-                      : null;
+                  if (item.size > MAX_PROJECT_SIZE)
+                    return notify(
+                      `This file is over ${MAX_PROJECT_SIZE / 1024 / 1024} MB. No changes made.`,
+                    );
+                  const project = parseProject(await item.text());
                   if (!project)
                     return notify(
                       'Invalid or unsupported project. No changes made.',

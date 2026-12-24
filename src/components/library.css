@@ -9,6 +9,9 @@ dialog.library {
     var(--ridge),
     0 24px 70px #000d;
 }
+dialog.library.choice {
+  width: min(460px, 94vw);
+}
 .library::backdrop {
   background: #030508b8;
 }
@@ -77,12 +80,6 @@ dialog.library {
 }
 .synth-preset-field select {
   max-width: 165px;
-}
-@media (max-width: 1200px) {
-  .console > header .save-load {
-    grid-column: 1/-1;
-    height: 31px;
-  }
 }
 @media (max-width: 680px) {
   dialog.library {

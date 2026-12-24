@@ -70,7 +70,7 @@ describe('useLabStore', () => {
     });
     store.setDrums({
       enabled: true,
-      pattern: { ...store.drums.pattern, RIM: '0010001000100010' },
+      pattern: { ...store.drums.pattern, RIM: '0010001000100010'.repeat(2) },
     });
     store.setMix('bass', { muted: true, volume: 0.33 });
     const state = { ...useLabStore.getState(), sampleNames: { KICK: 'private.wav' } };

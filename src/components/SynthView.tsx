@@ -41,6 +41,12 @@ const WAVETABLE_LABELS: Record<WavetableId, string> = {
   organ: 'Organ',
   bell: 'Bell',
   vocal: 'Vocal',
+  digital: 'Digital',
+  glass: 'Glass',
+  choir: 'Choir',
+  nylon: 'Nylon string',
+  electric: 'Electric string',
+  muted: 'Muted string',
 };
 
 const FILTER_LABELS: Record<SynthFilterType, string> = {

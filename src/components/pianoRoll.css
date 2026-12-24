@@ -3,10 +3,6 @@
   grid-column: 1 / -1;
   min-width: 0;
 }
-.roll-deck,
-.console > .roll {
-  height: clamp(330px, calc(100svh - 545px), 420px);
-}
 .roll-deck {
   display: flex;
   flex-direction: column;
@@ -233,10 +229,6 @@
 @media (max-width: 1099px) {
   .pads .rail {
     flex-wrap: wrap;
-  }
-  .roll-deck,
-  .console > .roll {
-    height: 480px;
   }
 }
 @media (max-width: 680px) {

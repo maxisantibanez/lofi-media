@@ -1,4 +1,10 @@
 import { clamp } from '../engine/fx/dspUtils';
+import {
+  MODERN_BASS_PRESETS,
+  MODERN_CHORD_PRESETS,
+  MODERN_MELODY_PRESETS,
+} from './modernPresets';
+import { makeStandardMacros } from './synthMacros';
 import type { SynthTrackId } from '../types/fx';
 import type { MelodyInstrumentId } from '../types/music';
 import {
@@ -29,73 +35,6 @@ import {
   type SynthState,
   type SynthVoicingConfig,
 } from '../types/synth';
-
-function makeMacro(
-  id: string,
-  name: string,
-  value: number,
-  target: MacroBinding['target'],
-  min: number,
-  max: number,
-): SynthMacro {
-  return {
-    id,
-    name,
-    value: clamp(value, 0, 1),
-    bindings: [{ target, min, max }],
-  };
-}
-
-function macroValueFor(actual: number, min: number, max: number): number {
-  if (Math.abs(max - min) < 1e-6) return 0.5;
-  return Number(clamp((actual - min) / (max - min), 0, 1).toFixed(4));
-}
-
-function makeStandardMacros(
-  patch: Pick<
-    SynthPatch,
-    'filter' | 'analogDrift' | 'voicing' | 'oscA' | 'oscB' | 'noise' | 'env2' | 'lfo1'
-  >,
-  slots: {
-    m2: { name: string; target: MacroBinding['target']; min: number; max: number; cur: number };
-    m3: { name: string; target: MacroBinding['target']; min: number; max: number; cur: number };
-  },
-): readonly [SynthMacro, SynthMacro, SynthMacro, SynthMacro] {
-  return [
-    makeMacro(
-      'macro-1',
-      'TONE',
-      macroValueFor(patch.filter.cutoffHz, 320, 11500),
-      'cutoffHz',
-      320,
-      11500,
-    ),
-    makeMacro(
-      'macro-2',
-      slots.m2.name,
-      macroValueFor(slots.m2.cur, slots.m2.min, slots.m2.max),
-      slots.m2.target,
-      slots.m2.min,
-      slots.m2.max,
-    ),
-    makeMacro(
-      'macro-3',
-      slots.m3.name,
-      macroValueFor(slots.m3.cur, slots.m3.min, slots.m3.max),
-      slots.m3.target,
-      slots.m3.min,
-      slots.m3.max,
-    ),
-    makeMacro(
-      'macro-4',
-      'WIDTH',
-      macroValueFor(patch.voicing.stereoWidth, 0, 1),
-      'stereoWidth',
-      0,
-      1,
-    ),
-  ];
-}
 
 // ============================================================================
 // 7 CHORD PRESETS (maxVoices: 8)
@@ -564,6 +503,7 @@ export const CHORD_SYNTH_PRESETS: readonly SynthPatch[] = [
   LOFI_ORGAN,
   VHS_POLY,
   NYLON_KEYS,
+  ...MODERN_CHORD_PRESETS,
 ];
 
 // ============================================================================
@@ -955,6 +895,7 @@ export const MELODY_SYNTH_PRESETS: readonly SynthPatch[] = [
   MELODY_NYLON_PLUCK,
   MELODY_VHS_SYNTH,
   MELODY_WURLI_LEAD,
+  ...MODERN_MELODY_PRESETS,
 ];
 
 // ============================================================================
@@ -1151,6 +1092,7 @@ export const BASS_SYNTH_PRESETS: readonly SynthPatch[] = [
   BASS_SUB_SINE,
   BASS_WARM_ANALOG,
   BASS_TAPE_PLUCK,
+  ...MODERN_BASS_PRESETS,
 ];
 
 export const SYNTH_PRESETS_BY_TRACK: Record<SynthTrackId, readonly SynthPatch[]> = {

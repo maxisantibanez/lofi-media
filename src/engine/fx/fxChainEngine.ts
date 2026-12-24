@@ -15,6 +15,7 @@ interface BusChain {
   readonly output: Tone.Gain;
   readonly nodes: Map<string, FxDspNode>;
   order: string[];
+  readonly automated: Map<string, Record<string, number>>;
   previous?: readonly FxInstance[];
   bpm?: number;
 }
@@ -34,6 +35,7 @@ export class FxChainEngine {
         output,
         nodes: new Map(),
         order: [],
+        automated: new Map(),
       });
     }
   }
@@ -77,6 +79,8 @@ export class FxChainEngine {
         if (existing) {
           toDispose.push(existing);
         }
+        // Overrides belong to the plugin that left, not to its id.
+        chain.automated.delete(inst.id);
         node = createFxNode(inst.type, inst.params, bpm);
         if (this.silenced) {
           node.silence(Tone.now());
@@ -88,7 +92,7 @@ export class FxChainEngine {
         node = existing;
         const previous = chain.previous?.find((item) => item.id === inst.id);
         if (previous?.params !== inst.params || chain.bpm !== bpm)
-          node.update(inst.params, bpm);
+          node.update({ ...inst.params, ...chain.automated.get(inst.id) }, bpm);
         if (previous?.enabled === inst.enabled) continue;
       }
 
@@ -98,6 +102,7 @@ export class FxChainEngine {
     for (const [id, oldNode] of chain.nodes) {
       if (!nextIds.has(id)) {
         chain.nodes.delete(id);
+        chain.automated.delete(id);
         toDispose.push(oldNode);
         topologyChanged = true;
       }
@@ -149,6 +154,24 @@ export class FxChainEngine {
     }
     chain.previous = instances;
     chain.bpm = bpm;
+  }
+
+  /** Overrides one parameter while a lane drives it; null hands it back to the rack. */
+  automate(bus: FxBusId, id: string, param: string, value: number | null): void {
+    const chain = this.chains.get(bus);
+    const inst = chain?.previous?.find((item) => item.id === id);
+    const node = chain?.nodes.get(id);
+    if (this.disposed || !chain) return;
+    if (!inst || !node) {
+      chain.automated.delete(id);
+      return;
+    }
+    const values = { ...chain.automated.get(id) };
+    if (value === null) delete values[param];
+    else if (values[param] === value) return;
+    else values[param] = value;
+    chain.automated.set(id, values);
+    node.update({ ...inst.params, ...values }, chain.bpm ?? 82);
   }
 
   notifyTransportStep(stepIndex: number, time: number, bpm: number): void {

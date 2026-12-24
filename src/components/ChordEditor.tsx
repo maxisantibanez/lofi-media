@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { InstrumentSelect } from './Library';
 import { audioEngine } from '../engine/audioEngine';
 import { resolveProgression } from '../engine/voiceLeading';
+import { BASS_STYLES, COMP_PATTERNS } from '../types/music';
 import { MAX_SLOTS, MIN_SLOTS, useLabStore } from '../store/useLabStore';
 
 const ROOTS = [
@@ -87,6 +88,8 @@ export const ChordEditor: React.FC = () => {
     [slot?.symbol],
   );
   const vl = useLabStore((s) => s.voiceLeading);
+  const bassStyle = useLabStore((s) => s.bassStyle);
+  const setBassStyle = useLabStore((s) => s.setBassStyle);
   const chord = useMemo(
     () => resolveProgression(slots, vl)[safeIndex],
     [slots, vl, safeIndex],
@@ -165,8 +168,20 @@ export const ChordEditor: React.FC = () => {
           onClick={() => openSynthEditor('chords')}
           title="Open Synth Editor for Chords track"
         >
-          EDIT SYNTH →
+          Edit synth
         </button>
+        <label className="bass-line" title="Bass line played under every chord of this section">
+          <span>Bass line</span>
+          <select
+            className="well"
+            value={bassStyle}
+            onChange={(e) => setBassStyle(e.target.value as typeof bassStyle)}
+          >
+            {BASS_STYLES.map((style) => (
+              <option key={style}>{style}</option>
+            ))}
+          </select>
+        </label>
       </div>
       <div className="symbol well">
         <label>
@@ -244,7 +259,7 @@ export const ChordEditor: React.FC = () => {
           <legend>Comp</legend>
           <select className="well" aria-label="Comp pattern" value={slot.compPattern ?? 'hold'}
             onChange={e => updateSlot(slot.id, { compPattern: e.target.value as typeof slot.compPattern })}>
-            {['hold','push','double','syncopated'].map(p => <option key={p}>{p}</option>)}
+            {COMP_PATTERNS.map(p => <option key={p}>{p}</option>)}
           </select>
         </fieldset>
         <fieldset>

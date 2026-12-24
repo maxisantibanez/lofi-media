@@ -1,15 +1,62 @@
-import { useState, type PropsWithChildren } from 'react';
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type PropsWithChildren,
+} from 'react';
 import { audioEngine } from '../engine/audioEngine';
 import { mapDrumFile, patterns } from '../engine/drumEngine';
 import { useLabStore } from '../store/useLabStore';
 import { channels, type Channel } from '../types/music';
 import { KnobControl } from './KnobControl';
 
+const LEVELS: Record<string, { name: string; next: string }> = {
+  0: { name: 'off', next: '1' },
+  1: { name: 'hit', next: '3' },
+  2: { name: 'ghost', next: '0' },
+  3: { name: 'accent', next: '2' },
+};
+
+const drumCursor = () => {
+  const { drums, playhead } = useLabStore.getState();
+  return drums.enabled && playhead.drum >= 0
+    ? playhead.drum % drums.pattern.KICK.length
+    : -1;
+};
+
+/** Marks the playing step in the DOM, so a sixteenth never renders the deck. */
+function useDrumCursor(bar: number, bars: number) {
+  const pads = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    let shown: number | undefined;
+    const paint = () => {
+      const cursor = drumCursor();
+      if (cursor === shown) return;
+      shown = cursor;
+      const mark = (name: 'step' | 'bar', flag: string, value: number) =>
+        pads.current
+          ?.querySelectorAll<HTMLElement>(`[data-${name}]`)
+          .forEach((el) => {
+            const next = String(Number(el.dataset[name]) === value);
+            if (el.dataset[flag] !== next) el.dataset[flag] = next;
+          });
+      mark('step', 'current', cursor);
+      mark('bar', 'playing', cursor < 0 ? -1 : Math.floor(cursor / 16));
+    };
+    paint();
+    return useLabStore.subscribe(paint);
+  }, [bar, bars]);
+  return pads;
+}
+
 export function DrumDeck({ children }: PropsWithChildren) {
   const drums = useLabStore((s) => s.drums);
   const names = useLabStore((s) => s.sampleNames);
-  const cursor = useLabStore((s) => (s.drums.enabled ? s.playhead.drum : -1));
   const setDrums = useLabStore((s) => s.setDrums);
+  const [page, setPage] = useState(0);
+  const bars = drums.pattern.KICK.length / 16;
+  const bar = Math.min(page, bars - 1);
+  const pads = useDrumCursor(bar, bars);
   const [message, notify] = useState('');
   const preset = Object.keys(patterns).find((name) =>
     channels.every((ch) => patterns[name][ch] === drums.pattern[ch]),
@@ -57,6 +104,13 @@ export function DrumDeck({ children }: PropsWithChildren) {
     </label>
   );
 
+  const resize = (change: (row: string) => string) =>
+    setDrums({
+      pattern: Object.fromEntries(
+        channels.map((ch) => [ch, change(drums.pattern[ch])]),
+      ) as typeof drums.pattern,
+    });
+
   return (
     <>
       <section className="panel editor module drum-controls">
@@ -91,7 +145,32 @@ export function DrumDeck({ children }: PropsWithChildren) {
                 ))}
               </select>
             </label>
+            <label>
+              Auto fill
+              <select
+                value={drums.fillEvery ?? 0}
+                onChange={(e) =>
+                  setDrums({ fillEvery: Number(e.target.value) })
+                }
+              >
+                <option value={0}>Off</option>
+                <option value={2}>Every 2 bars</option>
+                <option value={4}>Every 4 bars</option>
+                <option value={8}>Every 8 bars</option>
+              </select>
+            </label>
           </div>
+          <KnobControl
+            label="Variation"
+            size={75}
+            min={0}
+            max={1}
+            step={0.01}
+            value={drums.variation ?? 0}
+            defaultValue={0.35}
+            formatValue={(v) => Math.round(v * 100) + '%'}
+            onChange={(variation) => setDrums({ variation })}
+          />
           <KnobControl
             label="Swing"
             size={75}
@@ -136,36 +215,76 @@ export function DrumDeck({ children }: PropsWithChildren) {
           </button>
         </div>
       </section>
-      <section className="pads">
+      <section className="pads" ref={pads}>
         <div className="rail">
           {children}
-          <small>Drop samples on channel names / 1/16</small>
+          <small>Click a step for hit, accent, ghost, off</small>
+          <div className="bar-pages" role="group" aria-label="Pattern bar">
+            {Array.from({ length: bars }, (_, i) => (
+              <button
+                type="button"
+                className="key"
+                key={i}
+                aria-label={`Bar ${i + 1}`}
+                aria-pressed={bar === i}
+                data-bar={i}
+                onClick={() => setPage(i)}
+              >
+                {i + 1}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            className="key"
+            disabled={bars >= 4}
+            onClick={() => {
+              resize((row) => row + row);
+              setPage(bars);
+            }}
+            title="Double the pattern, so the copy can be changed on its own"
+          >
+            Double
+          </button>
+          <button
+            type="button"
+            className="key"
+            disabled={bars < 2}
+            onClick={() => resize((row) => row.slice(0, row.length / 2))}
+          >
+            Halve
+          </button>
         </div>
         <div className="sequence drums">
           {channels.map((ch) => (
             <div className="lane" key={ch}>
               {picker(ch + (names[ch] ? ' *' : ' +'), ch)}
-              {Array.from(drums.pattern[ch], (bit, i) => (
-                <button
-                  key={i}
-                  type="button"
-                  aria-label={ch + ' ' + (i + 1)}
-                  aria-pressed={bit === '1'}
-                  data-current={cursor === i}
-                  onClick={() => {
-                    const row = drums.pattern[ch];
-                    setDrums({
-                      pattern: {
-                        ...drums.pattern,
-                        [ch]:
-                          row.slice(0, i) +
-                          (bit === '1' ? '0' : '1') +
-                          row.slice(i + 1),
-                      },
-                    });
-                  }}
-                />
-              ))}
+              {Array.from({ length: 16 }, (_, column) => {
+                const i = bar * 16 + column;
+                const row = drums.pattern[ch];
+                const level = row[i];
+                return (
+                  <button
+                    key={column}
+                    type="button"
+                    aria-label={`${ch} ${i + 1}, ${LEVELS[level].name}`}
+                    aria-pressed={level !== '0'}
+                    data-level={level}
+                    data-step={i}
+                    onClick={() =>
+                      setDrums({
+                        pattern: {
+                          ...drums.pattern,
+                          [ch]:
+                            row.slice(0, i) +
+                            LEVELS[level].next +
+                            row.slice(i + 1),
+                        },
+                      })
+                    }
+                  />
+                );
+              })}
             </div>
           ))}
         </div>

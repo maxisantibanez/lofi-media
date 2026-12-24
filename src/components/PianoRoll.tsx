@@ -39,6 +39,7 @@ export function PianoRoll({
   const key = useLabStore((s) => s.key);
   const melody = useLabStore((s) => s.melody);
   const override = useLabStore((s) => s.customChordNotes);
+  const bassStyle = useLabStore((s) => s.bassStyle);
   const snap = useLabStore((s) => s.snap);
   const selected = useLabStore((s) => s.selectedSlotId);
   const playing = useLabStore((s) => s.isPlaying);
@@ -56,8 +57,8 @@ export function PianoRoll({
   const line = useRef<HTMLDivElement>(null);
   const chords = useMemo(() => resolveProgression(slots, vl), [slots, vl]);
   const harmony = useMemo(
-    () => override ?? chordNotes(chords),
-    [override, chords],
+    () => override ?? chordNotes(chords, bassStyle),
+    [override, chords, bassStyle],
   );
   const isLead = track === 'melody';
   const notes = useMemo(
@@ -107,7 +108,14 @@ export function PianoRoll({
     let frame = 0;
     let previous = -1;
     const draw = () => {
-      const x = audioEngine.getRollBeat() * BEAT;
+      const beat = audioEngine.getRollBeat();
+      line.current!.style.visibility = beat === null ? 'hidden' : '';
+      if (beat === null) {
+        previous = -1;
+        frame = requestAnimationFrame(draw);
+        return;
+      }
+      const x = beat * BEAT;
       line.current!.style.transform = `translateX(${x}px)`;
       const el = pane.current!;
       const right = el.scrollLeft + el.clientWidth - KEYS;

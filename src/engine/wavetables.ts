@@ -123,6 +123,32 @@ const WAVETABLE_FRAMES: Record<
         : 0,
     ),
   ],
+  digital: [
+    makeFrame((k) => (k === 1 ? 0.9 : k === 3 ? 0.4 : k === 5 ? 0.3 : k === 9 ? 0.16 : 0)),
+    makeFrame((k) => (k === 1 ? 0.7 : k % 5 === 1 || k % 7 === 2 ? 0.75 / Math.sqrt(k) : 0)),
+  ],
+  glass: [
+    makeFrame((k) => (k === 1 ? 1 : k === 4 ? 0.22 : k === 9 ? 0.08 : 0)),
+    makeFrame((k) => (k === 1 ? 0.8 : k === 4 ? 0.42 : k === 9 ? 0.26 : k === 16 ? 0.14 : k === 25 ? 0.07 : 0)),
+  ],
+  // Two formant peaks each: closed "oo" at the start, open "ah" at the end.
+  choir: [
+    makeFrame((k) => 0.9 / k ** 1.6 + 0.3 * Math.exp(-(((k - 2) / 0.9) ** 2))),
+    makeFrame((k) => 0.55 / k ** 1.3 + 0.55 * Math.exp(-(((k - 3) / 1.1) ** 2)) + 0.3 * Math.exp(-(((k - 5.5) / 1.2) ** 2))),
+  ],
+  // Strings are rendered by the plucked-string model; these spectra draw their shape.
+  nylon: [
+    makeFrame((k) => Math.sin(k * Math.PI * 0.28) / k ** 2.2),
+    makeFrame((k) => Math.sin(k * Math.PI * 0.28) / k ** 1.5),
+  ],
+  electric: [
+    makeFrame((k) => Math.sin(k * Math.PI * 0.17) / k ** 1.7),
+    makeFrame((k) => Math.sin(k * Math.PI * 0.17) / k ** 1.1),
+  ],
+  muted: [
+    makeFrame((k) => Math.sin(k * Math.PI * 0.12) / k ** 2.4),
+    makeFrame((k) => Math.sin(k * Math.PI * 0.12) / k ** 1.8),
+  ],
 };
 
 function interpolateSpectra(

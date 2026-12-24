@@ -1,4 +1,4 @@
-# SPEC.md — Lo-Fi & Jazz Harmonic Lab (v1.0 MVP)
+# SPEC.md — Lo-Fi & Jazz Harmonic Lab (v2.0)
 
 ## 1. Objetivo del Producto
 Aplicación web interactiva tipo *hardware sketchpad* (estética minimalista táctil estilo Teenage Engineering / Dieter Rams) para construir progresiones de acordes Lo-Fi, Neo-Soul y R&B Jazz, escucharlas en tiempo real con humanización orgánica y exportarlas como archivo `.mid` multipista listo para DAWs (Ableton, FL Studio, Logic).
@@ -18,15 +18,25 @@ src/
 ├── types/
 │   └── music.ts            # Contratos de datos inmutables
 ├── store/
-│   └── useLabStore.ts      # Estado global + serialización URL (Base64)
+│   ├── useLabStore.ts      # Estado global + validación y enlaces
+│   ├── songActions.ts      # Edición de secciones, bloques y automatización
+│   ├── history.ts          # Deshacer / rehacer
+│   └── projects.ts         # Proyectos .hlab.json y ranuras locales
 ├── engine/
 │   ├── voiceLeading.ts     # Algoritmo puro de voicings e inversiones (sin Tone.js)
 │   ├── humanizer.ts        # Cálculo puro de strum, jitter, swing y velocity
+│   ├── song.ts             # Compila secciones y bloques a un timeline de semicorcheas
+│   ├── bend.ts             # Curvas de bend
+│   ├── automation.ts       # Destinos y lectura de curvas
+│   ├── pluckedString.ts    # Cuerda pulsada
 │   ├── midiExporter.ts     # Generador de archivo .mid Tipo 1 (multipista)
-│   └── audioEngine.ts      # Singleton de Tone.js (Transport, FM Rhodes, FX, Analyser)
+│   └── audioEngine.ts      # Transporte, mezcla, automatización y FX
 ├── data/
-│   └── presets.ts          # 6 progresiones curadas por mood (80-90 BPM)
+│   └── presets.ts          # Presets de proyecto
 └── components/
+    ├── Timeline.tsx        # Arreglo: bloques, clips, regla y loop
+    ├── AutomationLane.tsx  # Curvas de automatización
+    ├── BendView.tsx        # Editor de bend
     ├── TransportBar.tsx    # Play/Stop, BPM, Key, Preset selector, Export MIDI, Share URL
     ├── ChordGrid.tsx       # 4 a 8 pads táctiles editables (cifrado, duración, octava, mute)
     ├── ChordEditor.tsx     # Selector rápido de raíz, cualidad (maj7, m7, 9, m9, 13) y bajo invertido
@@ -59,25 +69,34 @@ src/
 - **Textura de vinilo:** Generador procedural en Web Audio (`Tone.Noise("pink")` + filtro paso-banda + micro-pops sutiles) con ganancia controlada por `fx.vinylNoise`.
 - Cambiar BPM, filtros o humanización en vivo **no** debe generar clics ni fugas de memoria al reiniciar el `Transport`.
 
-### 4.5 Exportación MIDI (`midiExporter.ts`)
-- Genera un archivo `.mid` estándar (Formato 1) usando `@tonejs/midi` con el BPM del proyecto en el header.
-- **Track 0 (`Chords`):** Notas del voicing con `voiceLeading`, `strum`, `jitter` y `velocity` ya horneados.
-- **Track 1 (`Bass`):** Línea de bajo limpia (incluyendo notas invertidas de slash chords) en octava 2.
+### 4.5 Canción
+- Un proyecto tiene **secciones** (acordes, melodía, batería, bajo y bend propios) y una lista de **bloques** que las colocan en el tiempo. Varios bloques pueden compartir sección; "Make variation" las separa.
+- La sección en edición vive en la raíz del estado y no lleva `content` en `song.sections`. Las demás guardan ahí el suyo.
+- Cada bloque guarda sus pistas silenciadas, su fill y su automatización, en beats desde su inicio, para que viajen con él.
+- Modos de reproducción: `section` repite la sección en edición; `song` recorre los bloques, con bucle opcional de toda la canción o de un rango.
+- Todo está en 4/4. Una sección puede no terminar en compás completo: la rejilla y el metrónomo de la canción siguen siendo globales y el fill termina al final del bloque.
+- La automatización y sus curvas solo actúan en modo `song`. Al parar, cada control vuelve a su valor.
 
-## 5. Presets Iniciales Obligatorios (`presets.ts`)
-Incluir al menos 6 progresiones listas para tocar al cargar la app:
-1. **Late Night Walk (82 BPM, C Major):** `Fmaj7` → `C/E` → `Am9` → `Em/G`
-2. **Rainy Rhodes (78 BPM, F Minor):** `Fm9` → `Bbm9` → `Eb13` → `Abmaj7`
-3. **Neo-Soul Velvet (86 BPM, D Minor):** `Dm9` → `G13` → `Cmaj9` → `A7alt`
-4. **Tokyo Subway (84 BPM, G Major):** `Cmaj7` → `Bm7` → `Am9` → `Gmaj7`
-5. **Sunday Coffee (80 BPM, Eb Major):** `Abmaj7` → `Gm7` → `Fm9` → `Eb/G`
-6. **Midnight Loop (88 BPM, A Minor):** `Am9` → `Fmaj7` → `Dm9` → `E7#9`
+### 4.6 Bend de acordes
+- `bend.ts` es la única fuente de la curva: la usan la pantalla, el sintetizador y el MIDI.
+- Modos: Global (una curva continua para toda la canción), Retrigger (reinicia en cada ataque) y MPE (una curva por nota).
 
-## 6. Criterios de Aceptación (MVP)
-- [ ] `npm run build` y `npm run test` pasan con 0 errores y 0 warnings de TypeScript.
-- [ ] Tests unitarios en Vitest verifican:
-  1. Parseo correcto de slash chords (`C/E` coloca `E2` en el bajo).
-  2. El *voice leading* reduce la distancia promedio en semitonos respecto a acordes en posición fundamental.
-  3. El archivo MIDI generado tiene exactamente 2 pistas, BPM correcto, tiempos no negativos y velocities dentro de `[0.25, 1.0]`.
-- [ ] Al presionar Play por primera vez se desbloquea `Tone.start()` correctamente según políticas de autoplay del navegador.
-- [ ] Botón "Share" copia una URL con el estado serializado en query param `?p=...` que restaura la progresión al abrirla.
+### 4.7 Sonidos
+- 42 presets de fábrica: 17 de acordes, 15 de melodía y 10 de bajo. Las guitarras y bajos de cuerda usan un modelo de cuerda pulsada (`pluckedString.ts`), sin samples externos.
+
+### 4.8 Exportación MIDI (`midiExporter.ts`)
+- Archivo Formato 1 con el BPM y 4/4 en la cabecera. Exporta lo que reproduce el transporte: la canción o la sección.
+- Pistas `Chords` y `Bass` siempre; `Melody` y `Drums` (canal 10) si contienen notas. Las notas que necesitan curvas de bend distintas a la vez usan pistas y canales adicionales.
+- El bend se escribe con un rango de 12 semitonos (RPN 0). En modo canción hay un marcador por bloque.
+- Por defecto incluye todas las pistas; opcionalmente, solo las audibles según mute y solo.
+- La automatización de volumen, panorama y efectos no se exporta.
+
+## 5. Presets de proyecto (`presets.ts`)
+Nueve progresiones, cada una abre como canción completa: Late Night Walk, Rainy Rhodes, Neo-Soul Velvet, Tokyo Subway, Sunday Coffee, Midnight Loop, Rooftop Strings, Neon Rain y Glass Arcade.
+
+## 6. Criterios de aceptación
+- `npm run build` y `npm test` pasan sin errores.
+- Los proyectos y enlaces de versiones anteriores siguen abriendo.
+- Un archivo exportado siempre se puede volver a importar, y un enlace nunca omite contenido sin avisar.
+- Lo que suena y el MIDI exportado coinciden en notas, tiempos y bend.
+- Parar deja silencio completo, sin voces ni nodos retenidos.

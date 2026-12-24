@@ -153,6 +153,7 @@ vi.mock('tone', () => {
 });
 
 import * as Tone from 'tone';
+import { PRESET_GROUPS } from '../data/modernPresets';
 import {
   ALL_SYNTH_PRESETS,
   BASS_SYNTH_PRESETS,
@@ -168,7 +169,7 @@ import { makeSoftClipCurve, makeTanhCurve } from './fx/dspUtils';
 import { computeModOffsets, resolveMacros } from './synthMath';
 import { getCachedPeriodicWave } from './wavetables';
 
-describe('Serum-Lite Synth Engine & 16 Factory Presets', () => {
+describe('Serum-Lite Synth Engine & Factory Presets', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     mockAudio.createdOscs.length = 0;
@@ -180,11 +181,14 @@ describe('Serum-Lite Synth Engine & 16 Factory Presets', () => {
     vi.useRealTimers();
   });
 
-  it('provides 16 valid factory presets (7 chords + 6 melody + 3 bass) within safe CPU & parameter bounds', () => {
-    expect(CHORD_SYNTH_PRESETS).toHaveLength(7);
-    expect(MELODY_SYNTH_PRESETS).toHaveLength(6);
-    expect(BASS_SYNTH_PRESETS).toHaveLength(3);
-    expect(ALL_SYNTH_PRESETS).toHaveLength(16);
+  it('provides valid, uniquely named and grouped factory presets within safe CPU & parameter bounds', () => {
+    expect(CHORD_SYNTH_PRESETS).toHaveLength(17);
+    expect(MELODY_SYNTH_PRESETS).toHaveLength(15);
+    expect(BASS_SYNTH_PRESETS).toHaveLength(10);
+    const ids = ALL_SYNTH_PRESETS.map((p) => p.id);
+    expect(PRESET_GROUPS.flatMap(([, group]) => group).sort()).toEqual(ids.sort());
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ALL_SYNTH_PRESETS).toHaveLength(42);
 
     for (const preset of ALL_SYNTH_PRESETS) {
       expect(preset.macros).toHaveLength(4);

@@ -22,6 +22,7 @@ export const ChordGrid: React.FC<React.PropsWithChildren> = ({ children }) => {
   const duplicateProgression = useLabStore((s) => s.duplicateProgression);
   const setActivePadBank = useLabStore((s) => s.setActivePadBank);
   const setFollowBank = useLabStore((s) => s.setFollowBank);
+  const setVoiceLeading = useLabStore((s) => s.setVoiceLeading);
 
   const hasBankB = slots.length > 8;
   const visibleBank: 0 | 1 = hasBankB ? activePadBank : 0;
@@ -98,6 +99,15 @@ export const ChordGrid: React.FC<React.PropsWithChildren> = ({ children }) => {
           </div>
         )}
         <small>Avg voice step: {avgStep.toFixed(1)} ST</small>
+        <button
+          type="button"
+          className="key"
+          aria-pressed={voiceLeading}
+          onClick={() => setVoiceLeading(!voiceLeading)}
+          title="Move between chords with the smallest possible steps"
+        >
+          Voice leading
+        </button>
         <button
           type="button"
           className="key"

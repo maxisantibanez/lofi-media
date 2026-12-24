@@ -1,8 +1,16 @@
 import type { SerializedLabState } from '../types/music';
 import { matchesNormalized } from './patchLibrary';
-import { extractSerializableState, readLabState } from './useLabStore';
+import {
+  MAX_NOTES,
+  extractSerializableState,
+  readLabState,
+} from './useLabStore';
 
-export const MAX_PROJECT_SIZE = 512 * 1024;
+/**
+ * Bytes of a project file. Sixteen sections with two full piano rolls hold 131072 notes
+ * of about 150 bytes each (19 MB); the rest is room for sounds and automation.
+ */
+export const MAX_PROJECT_SIZE = 32 * 1024 * 1024;
 export const SLOT_COUNT = 12;
 export interface Project {
   version: 1;
@@ -13,7 +21,11 @@ export interface Project {
 
 export function parseProject(text: string): Project | null {
   try {
-    if (text.length > MAX_PROJECT_SIZE) return null;
+    if (
+      text.length > MAX_PROJECT_SIZE ||
+      new TextEncoder().encode(text).length > MAX_PROJECT_SIZE
+    )
+      return null;
     const file = JSON.parse(text);
     if (!file || typeof file !== 'object' || Array.isArray(file)) return null;
     // Pre-library snapshots used the unwrapped state and may lack newer buses.
@@ -38,22 +50,62 @@ export function parseProject(text: string): Project | null {
     )
       return null;
     const state = readLabState(file.state);
-    if (!state || !matchesNormalized({ customChordNotes: null, ...file.state }, state)) return null;
+    if (!state || !matchesNormalized(
+        {
+          customChordNotes: null,
+          bassStyle: state?.bassStyle,
+          bend: state?.bend,
+          song: state?.song,
+          ...file.state,
+        },
+        state,
+      )) return null;
     return { version: 1, name: file.name, savedAt: file.savedAt, state };
   } catch {
     return null;
   }
 }
 
-export function makeProject(state: SerializedLabState, name: string): Project {
-  const project = parseProject(
-    JSON.stringify({
-      version: 1,
-      name: name.trim(),
-      savedAt: new Date().toISOString(),
-      state: extractSerializableState(state),
-    }),
+/** The exact bytes of a project file, or an error when no import would accept them. */
+export function encodeProject(project: Project) {
+  const bytes = new TextEncoder().encode(JSON.stringify(project));
+  if (bytes.length > MAX_PROJECT_SIZE)
+    throw new Error(
+      `Project too large to save: over ${MAX_PROJECT_SIZE / 1024 / 1024} MB. Remove some notes or automation.`,
+    );
+  return bytes;
+}
+
+export function downloadProject(state: SerializedLabState, name: string) {
+  const project = makeProject(state, name);
+  const anchor = document.createElement('a');
+  anchor.href = URL.createObjectURL(
+    new Blob([encodeProject(project)], { type: 'application/json' }),
   );
+  anchor.download = `${project.name}.hlab.json`;
+  anchor.click();
+  setTimeout(() => URL.revokeObjectURL(anchor.href), 1000);
+}
+
+export function makeProject(state: SerializedLabState, name: string): Project {
+  const contents = [state, ...state.song.sections.map((s) => s.content)];
+  if (
+    contents.some(
+      (c) =>
+        (c?.melody.notes?.length ?? 0) > MAX_NOTES ||
+        (c?.customChordNotes?.length ?? 0) > MAX_NOTES,
+    )
+  )
+    throw new Error(
+      `A piano roll has more than ${MAX_NOTES} notes. Remove some before saving.`,
+    );
+  const draft: Project = {
+    version: 1,
+    name: name.trim(),
+    savedAt: new Date().toISOString(),
+    state: extractSerializableState(state),
+  };
+  const project = parseProject(new TextDecoder().decode(encodeProject(draft)));
   if (!project)
     throw new Error('Check the session name and settings before saving.');
   return project;

@@ -43,16 +43,15 @@ body {
   display: grid;
   min-height: 100svh;
   place-items: center;
-  padding: 10px 2.2vw 12px;
+  padding: 10px 10px 12px;
 }
 .console {
   position: relative;
-  width: min(100%, 1300px);
+  width: min(100%, 1760px);
   min-width: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1.85fr) minmax(375px, 1fr);
   gap: 11px;
-  padding: 16px 28px 13px;
+  padding: 14px 26px 13px;
   border: 1px solid #505155;
   border-radius: 19px;
   background:
@@ -296,7 +295,6 @@ output:not(:empty) {
   border-radius: 6px;
   box-shadow: 0 8px 28px #000a;
 }
-.vl i,
 .readout i,
 .face i {
   display: inline-block;
@@ -308,7 +306,6 @@ output:not(:empty) {
     0 1px #fff3,
     inset 0 1px 3px #0006;
 }
-.vl[aria-pressed='true'] i,
 .readout i,
 .pad[data-selected='true'] i,
 .pad[data-active='true'] i {
@@ -773,27 +770,11 @@ kbd {
   padding: 1px 5px;
 }
 @media (max-width: 1200px) {
-  header {
-    display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-  }
-  h1 {
-    grid-column: span 2;
-  }
-  .picker,
-  .play {
-    width: 100%;
-  }
   .bpm {
     justify-content: space-around;
   }
   .export {
     margin: 0;
-  }
-  .play,
-  .bpm,
-  .preset {
-    grid-column: span 2;
   }
   footer {
     flex-wrap: wrap;
@@ -808,12 +789,6 @@ kbd {
   .knobs {
     gap: 4px;
   }
-  .picker:not(.preset) {
-    grid-area: 2/3;
-  }
-  .preset {
-    grid-area: 2/1/3/3;
-  }
 }
 @media (max-width: 930px) {
   .console {
@@ -822,9 +797,6 @@ kbd {
   }
   .scope {
     min-height: 255px;
-  }
-  .editor {
-    grid-row: 4;
   }
   .rack {
     grid-template-columns: 1fr;
@@ -854,26 +826,6 @@ kbd {
     font-size: 10px;
     padding: 0 5px;
     gap: 5px;
-  }
-}
-@media (max-width: 860px) {
-  header {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-  .share {
-    grid-area: 1/4;
-  }
-  .export {
-    grid-area: 1/3;
-  }
-  .preset {
-    grid-area: 3/1/4/3;
-  }
-  .picker:not(.preset) {
-    grid-area: 3/3;
-  }
-  .vl {
-    grid-area: 3/4;
   }
 }
 @media (max-width: 680px) {
@@ -932,27 +884,8 @@ kbd {
   .modes {
     justify-content: space-between;
   }
-  header {
-    gap: 8px;
-    grid-template-columns: 1fr 1fr;
-  }
   h1 {
     font-size: 22px;
-    grid-column: 1/-1;
-    margin: 0 auto 7px;
-  }
-  .play,
-  .bpm,
-  .export,
-  .share,
-  .vl,
-  .picker:not(.preset),
-  .preset {
-    grid-area: auto;
-  }
-  .preset {
-    grid-column: span 2;
-    grid-row: 3;
   }
   .dial > span:first-child {
     font-size: 9px;
@@ -1103,7 +1036,6 @@ kbd {
 }
 
 .workspace-view {
-  height: clamp(540px, calc(100svh - 208px), 656px);
   min-height: 540px;
 }
 
@@ -1148,7 +1080,7 @@ kbd {
 @media (max-width: 1060px) {
   .view-tab { padding: 0 7px; gap: 4px; }
 }
-@media (max-width: 880px) {
+@media (max-width: 990px) {
   .view-bar {
     flex-wrap: wrap;
     padding: 5px 6px;

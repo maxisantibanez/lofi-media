@@ -1,4 +1,5 @@
 import { deflateSync, inflateSync } from 'fflate';
+import { Note } from 'tonal';
 import { create } from 'zustand';
 import { createChain } from '../data/fxPresets';
 import { readUserPatches } from './patchLibrary';
@@ -9,7 +10,7 @@ import {
   getSynthPreset,
   normalizeSynthPatch,
 } from '../data/synthPresets';
-import { defaultDrums } from '../engine/drumEngine';
+import { defaultDrums, patterns } from '../engine/drumEngine';
 import {
   FX_PLUGIN_LIST,
   createDefaultFxRack,
@@ -23,7 +24,20 @@ import {
   type KeyboardScaleMode,
 } from '../engine/keyboardScale';
 import { defaultMelody, reroll } from '../engine/melodyEngine';
+import { AUTOMATION_KEY, parseFxKey } from '../engine/automation';
+import {
+  BEND_LENGTHS,
+  BEND_SHAPES,
+  MAX_BEND_DEPTH,
+  defaultBend,
+} from '../engine/bend';
 import { containsBeat, melodyNotes } from '../engine/roll';
+import {
+  MAX_BLOCKS,
+  MAX_SECTIONS,
+  arrangeSong,
+  singleSong,
+} from '../engine/song';
 import {
   generateProgression,
   type GeneratorSettings,
@@ -39,8 +53,13 @@ import {
   type SynthTrackId,
 } from '../types/fx';
 import {
+  BASS_STYLES,
+  COMP_PATTERNS,
   channels,
   tracks,
+  type AutomationPoint,
+  type BassStyle,
+  type Bend,
   type ChordSlot,
   type PianoRollNote,
   type Drums,
@@ -51,7 +70,11 @@ import {
   type MelodyInstrumentId,
   type Mixer,
   type Preset,
+  type SectionContent,
   type SerializedLabState,
+  type Song,
+  type SongBlock,
+  type SongSection,
   type Track,
 } from '../types/music';
 import {
@@ -67,12 +90,17 @@ export const MAX_SLOTS = 16;
 export const MIN_BPM = 50;
 export const MAX_BPM = 160;
 export const MAX_FX_PER_BUS = 10;
+/** Notes one piano roll may hold in a saved project. */
+export const MAX_NOTES = 4096;
+/** Links are read into a buffer of this size, so a longer snapshot is never written. */
+const MAX_LINK_JSON = 131072;
 
 export const STUDIO_CHANNELS = [...FX_BUS_IDS, 'mix'] as const;
 export type StudioChannel = (typeof STUDIO_CHANNELS)[number];
-export type ChannelSubView = 'main' | 'synth' | 'fx';
+export type ChannelSubView = 'main' | 'synth' | 'bend' | 'fx';
+export type PlayMode = 'section' | 'song';
 export const CHANNEL_VIEWS: Record<StudioChannel, readonly ChannelSubView[]> = {
-  chords: ['main', 'synth', 'fx'],
+  chords: ['main', 'bend', 'synth', 'fx'],
   bass: ['synth', 'fx'],
   melody: ['main', 'synth', 'fx'],
   drums: ['main', 'fx'],
@@ -88,6 +116,17 @@ export interface LiveNoteInfo {
 
 export interface LabState extends SerializedLabState {
   snap: 1 | 0.5 | 0.25;
+  playMode: PlayMode;
+  selectedBlockId: string;
+  /** Song position where playback starts, in beats. */
+  cursorBeat: number;
+  loop: { enabled: boolean; start: number; end: number };
+  metronome: boolean;
+  countIn: boolean;
+  /** True while the count-in clicks and no music plays yet. */
+  countingIn: boolean;
+  setBend: (patch: Partial<Bend>) => void;
+  setBassStyle: (style: BassStyle) => void;
   generate: (settings: GeneratorSettings) => void;
   setRoll: (track: 'chords' | 'melody', notes: PianoRollNote[] | null) => void;
   setMelody: (patch: Partial<Melody>) => void;
@@ -153,7 +192,8 @@ export interface LabState extends SerializedLabState {
   setFollowBank: (follow: boolean) => void;
   duplicateProgression: () => void;
   duplicatePad: (slotId: string) => void;
-  playhead: { drum: number; melody: number; beat?: number };
+  /** `beat` counts from the start of the edited section, `song` from the start of the song. */
+  playhead: { drum: number; melody: number; beat?: number; song?: number };
   sampleNames: Partial<Record<(typeof channels)[number], string>>;
   readonly selectedSlotId: string;
   readonly activeSlotIndex: number;
@@ -388,21 +428,43 @@ function cloneMix(mix: Mixer): Mixer {
   };
 }
 
+const PRESET_COMPS = ['charleston', 'hold', 'syncopated', 'push'] as const;
+
 function presetToInitialState(preset: Preset): SerializedLabState {
   const fx: FxParams = { ...DEFAULT_FX, ...(preset.fx ?? {}) };
-  return {
-    melody: defaultMelody,
+  const verse: SectionContent = {
+    melody: { ...defaultMelody, enabled: true, style: 'sparse' },
     customChordNotes: null,
-    drums: defaultDrums,
+    drums: {
+      ...defaultDrums,
+      enabled: true,
+      pattern: patterns[preset.groove?.verse ?? 'Boom Bap'],
+      variation: 0.35,
+    },
+    bassStyle: preset.groove?.bass ?? 'syncopated',
+    bend: defaultBend,
+    slots: preset.slots.map((s, i) => ({
+      ...s,
+      compPattern: PRESET_COMPS[i % PRESET_COMPS.length],
+    })),
+  };
+  return {
+    ...verse,
+    song: arrangeSong(verse, preset.groove?.chorus),
     mix: cloneMix(defaultMix),
     masterMix: { ...defaultMasterMix },
     fxRack: createDefaultFxRack(fx),
-    synths: createDefaultSynthState(defaultMelody.instrument),
+    synths: preset.sounds
+      ? {
+          chords: getSynthPreset('chords', preset.sounds.chords),
+          melody: getSynthPreset('melody', preset.sounds.melody),
+          bass: getSynthPreset('bass', preset.sounds.bass),
+        }
+      : createDefaultSynthState(defaultMelody.instrument),
     bpm: preset.bpm,
     key: preset.key,
     activePresetId: preset.id,
     voiceLeading: true,
-    slots: preset.slots.map((s) => ({ ...s })),
     humanize: { ...DEFAULT_HUMANIZE, ...(preset.humanize ?? {}) },
     fx,
   };
@@ -448,6 +510,9 @@ export function extractSerializableState(
     slots: state.slots.map((s) => ({ ...s })),
     humanize: { ...state.humanize },
     fx: { ...state.fx },
+    bassStyle: state.bassStyle,
+    bend: state.bend,
+    song: state.song,
   };
 }
 
@@ -459,7 +524,7 @@ export function serializeLabState(state: SerializedLabState): string {
 }
 
 function validNotes(value: unknown): value is PianoRollNote[] {
-  if (!Array.isArray(value) || value.length > 4096) return false;
+  if (!Array.isArray(value) || value.length > MAX_NOTES) return false;
   const ids = new Set<string>();
   return value.every((n) => {
     if (
@@ -505,17 +570,28 @@ function nextUniqueSlotId(used: Set<string>): string {
   return id;
 }
 
-function nextUniqueFxId(
-  bus: FxBusId,
-  type: FxPluginType,
-  existing: readonly FxInstance[],
-): string {
-  const used = new Set(existing.map((item) => item.id));
-  let counter = existing.length + 1;
-  while (used.has(`${bus}-${type}-${counter}`)) {
-    counter += 1;
-  }
-  return `${bus}-${type}-${counter}`;
+/** Random, because automation, undo steps and older files can still name a removed effect. */
+const freshFxId = (bus: FxBusId, type: FxPluginType) =>
+  `${bus}-${type}-${crypto.randomUUID().slice(0, 8)}`;
+
+/** Removes the automation of effects that are not in the rack. */
+function dropStaleLanes(song: Song, rack: FxRackState): Song {
+  const live = (key: string) => {
+    if (!key.startsWith('fx:')) return true;
+    const { bus, id } = parseFxKey(key);
+    return rack[bus].some((inst) => inst.id === id);
+  };
+  if (song.blocks.every((b) => Object.keys(b.automation).every(live)))
+    return song;
+  return {
+    ...song,
+    blocks: song.blocks.map((b) => ({
+      ...b,
+      automation: Object.fromEntries(
+        Object.entries(b.automation).filter(([key]) => live(key)),
+      ),
+    })),
+  };
 }
 
 function readFxRack(raw: unknown, fx: FxParams): FxRackState | null {
@@ -544,7 +620,7 @@ function readFxRack(raw: unknown, fx: FxParams): FxRackState | null {
       const id =
         rawId && !seenIds.has(rawId)
           ? rawId
-          : nextUniqueFxId(bus, item.type, list);
+          : freshFxId(bus, item.type);
       seenIds.add(id);
       const enabled =
         item.enabled === undefined
@@ -590,18 +666,184 @@ function readSynthState(
   };
 }
 
-function readGroove(
-  data: Record<string, unknown>,
-  slots: ChordSlot[],
-  fx: FxParams,
-) {
+function readBend(raw: unknown): Bend | null {
+  if (
+    !isRecord(raw) ||
+    typeof raw.enabled !== 'boolean' ||
+    (raw.mode !== 'global' && raw.mode !== 'retrigger' && raw.mode !== 'mpe') ||
+    typeof raw.cycles !== 'number' ||
+    typeof raw.depth !== 'number' ||
+    typeof raw.chance !== 'number' ||
+    typeof raw.random !== 'number'
+  )
+    return null;
+  const shape = BEND_SHAPES.find((s) => s.id === raw.shape);
+  const length = BEND_LENGTHS.find((l) => l.beats === raw.lengthBeats);
+  if (!shape || !length) return null;
+  const { heights } = raw;
+  if (
+    heights !== undefined &&
+    (!Array.isArray(heights) ||
+      heights.length !== shape.points.length ||
+      !heights.every((n) => typeof n === 'number' && Math.abs(n) <= 1))
+  )
+    return null;
+  return {
+    enabled: raw.enabled,
+    mode: raw.mode,
+    shape: shape.id,
+    ...(heights !== undefined ? { heights } : {}),
+    lengthBeats: length.beats,
+    cycles: Math.round(clamp(raw.cycles, 1, 16)),
+    depth: clamp(raw.depth, 0, MAX_BEND_DEPTH),
+    chance: clamp(raw.chance, 0, 1),
+    random: clamp(raw.random, 0, 1),
+  };
+}
+
+const validId = (id: unknown): id is string =>
+  typeof id === 'string' && !!id && id.length <= 64;
+
+function readAutomation(raw: unknown): SongBlock['automation'] | null {
+  if (!isRecord(raw)) return null;
+  const entries = Object.entries(raw);
+  if (entries.length > 512) return null;
+  const lanes: Record<string, AutomationPoint[]> = {};
+  for (const [key, points] of entries) {
+    if (
+      !AUTOMATION_KEY.test(key) ||
+      !Array.isArray(points) ||
+      !points.length ||
+      points.length > 512
+    )
+      return null;
+    let last = -1;
+    for (const p of points) {
+      if (
+        !isRecord(p) ||
+        typeof p.beat !== 'number' ||
+        typeof p.value !== 'number' ||
+        !(p.beat > last && p.beat >= 0 && p.beat < 256) ||
+        !(p.value >= 0 && p.value <= 1)
+      )
+        return null;
+      last = p.beat;
+    }
+    lanes[key] = points.map(({ beat, value }) => ({ beat, value }));
+  }
+  return lanes;
+}
+
+function readSong(raw: unknown): Song | null {
+  if (raw === undefined) return singleSong();
+  if (
+    !isRecord(raw) ||
+    !validId(raw.activeId) ||
+    !Array.isArray(raw.sections) ||
+    !Array.isArray(raw.blocks) ||
+    raw.sections.length > MAX_SECTIONS ||
+    !raw.blocks.length ||
+    raw.blocks.length > MAX_BLOCKS
+  )
+    return null;
+  const sections: SongSection[] = [];
+  for (const s of raw.sections) {
+    if (!isRecord(s) || !validId(s.id) || typeof s.name !== 'string')
+      return null;
+    if (sections.some((other) => other.id === s.id)) return null;
+    const content = isRecord(s.content) ? readContent(s.content) : null;
+    // Only the active section may, and must, take its content from the editor state.
+    if ((s.id === raw.activeId) === !!content) return null;
+    sections.push({
+      id: s.id,
+      name: s.name.trim().slice(0, 24) || 'Section',
+      ...(content ? { content } : {}),
+    });
+  }
+  if (!sections.some((s) => s.id === raw.activeId)) return null;
+  const blocks: SongBlock[] = [];
+  for (const b of raw.blocks) {
+    if (
+      !isRecord(b) ||
+      !validId(b.id) ||
+      !validId(b.sectionId) ||
+      blocks.some((other) => other.id === b.id) ||
+      !sections.some((s) => s.id === b.sectionId) ||
+      !Array.isArray(b.muted) ||
+      new Set(b.muted).size !== b.muted.length ||
+      !b.muted.every((t) => tracks.includes(t)) ||
+      typeof b.fill !== 'boolean'
+    )
+      return null;
+    const automation = readAutomation(b.automation);
+    if (!automation) return null;
+    blocks.push({
+      id: b.id,
+      sectionId: b.sectionId,
+      muted: b.muted,
+      fill: b.fill,
+      automation,
+    });
+  }
+  return { activeId: raw.activeId, sections, blocks };
+}
+
+function readSlots(raw: unknown): ChordSlot[] | null {
+  if (!Array.isArray(raw)) return null;
+  if (raw.length < MIN_SLOTS || raw.length > MAX_SLOTS) {
+    return null;
+  }
+
+  const slots: ChordSlot[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const rawSlot = raw[i];
+    if (!isRecord(rawSlot)) return null;
+    if (
+      typeof rawSlot.id !== 'string' ||
+      typeof rawSlot.symbol !== 'string' ||
+      typeof rawSlot.beats !== 'number' ||
+      typeof rawSlot.octaveOffset !== 'number' ||
+      typeof rawSlot.muted !== 'boolean' ||
+      (rawSlot.locked !== undefined && typeof rawSlot.locked !== 'boolean') ||
+      (rawSlot.compPattern !== undefined &&
+        (typeof rawSlot.compPattern !== 'string' ||
+          !(COMP_PATTERNS as readonly string[]).includes(rawSlot.compPattern)))
+    ) {
+      return null;
+    }
+
+    slots.push({
+      id: rawSlot.id || `slot-${i + 1}`,
+      symbol: rawSlot.symbol.trim() || 'Cmaj7',
+      beats: clamp(Math.round(rawSlot.beats * 4) / 4, 0.25, 16),
+      ...(rawSlot.locked !== undefined ? { locked: rawSlot.locked } : {}),
+      ...(rawSlot.compPattern !== undefined
+        ? { compPattern: rawSlot.compPattern as ChordSlot['compPattern'] }
+        : {}),
+      octaveOffset: clamp(Math.round(rawSlot.octaveOffset), -1, 1),
+      muted: rawSlot.muted,
+    });
+  }
+
+  if (new Set(slots.map((s) => s.id)).size !== slots.length) return null;
+  return slots;
+}
+
+/** Reads what a section owns; missing parts of older files fall back to the defaults. */
+function readContent(data: Record<string, unknown>): SectionContent | null {
+  const slots = readSlots(data.slots);
+  if (!slots) return null;
   const m = data.melody ?? defaultMelody;
   const d = data.drums ?? defaultDrums;
-  const levels = data.mix ?? defaultMix;
+  const bassStyle = (data.bassStyle ?? 'sustain') as BassStyle;
+  const bend = readBend(data.bend ?? defaultBend);
+  const customChordNotes = data.customChordNotes ?? null;
   if (
+    !bend ||
+    !BASS_STYLES.includes(bassStyle) ||
+    (customChordNotes !== null && !validNotes(customChordNotes)) ||
     !isRecord(m) ||
     !isRecord(d) ||
-    !isRecord(levels) ||
     typeof m.enabled !== 'boolean' ||
     typeof m.seed !== 'number' ||
     typeof m.density !== 'number' ||
@@ -648,18 +890,42 @@ function readGroove(
       slots.some((slot) => slot.id === id),
     ),
   };
+  if (
+    (d.variation !== undefined && typeof d.variation !== 'number') ||
+    (d.fillEvery !== undefined && typeof d.fillEvery !== 'number')
+  )
+    return null;
   const pattern = { ...defaultDrums.pattern };
   for (const ch of channels) {
     const row = d.pattern[ch];
-    if (typeof row !== 'string' || !/^[01]{16}$/.test(row)) return null;
+    if (typeof row !== 'string' || !/^([0-3]{16}){1,4}$/.test(row)) return null;
     pattern[ch] = row;
   }
+  // The sequencer and the drum grid read every row at the same step.
+  if (channels.some((ch) => pattern[ch].length !== pattern.KICK.length))
+    return null;
   const drums: Drums = {
     enabled: d.enabled,
     pattern,
     drumSwing: clamp(d.drumSwing, 0, 0.5),
     snareLaybackMs: clamp(d.snareLaybackMs, 0, 30),
+    ...(d.variation !== undefined
+      ? { variation: clamp(d.variation, 0, 1) }
+      : {}),
+    ...(d.fillEvery !== undefined
+      ? { fillEvery: Math.round(clamp(d.fillEvery, 0, 8)) }
+      : {}),
   };
+  return { slots, customChordNotes, melody, drums, bassStyle, bend };
+}
+
+function readMixState(
+  data: Record<string, unknown>,
+  fx: FxParams,
+  instrument: MelodyInstrumentId,
+) {
+  const levels = data.mix ?? defaultMix;
+  if (!isRecord(levels)) return null;
   const mix = cloneMix(defaultMix);
   for (const track of tracks) {
     const level = levels[track];
@@ -701,7 +967,7 @@ function readGroove(
   const synths = readSynthState(data.synths, instrument);
   if (!synths) return null;
 
-  return { melody, drums, mix, masterMix, fxRack, synths };
+  return { mix, masterMix, fxRack, synths };
 }
 
 export function deserializeLabState(
@@ -711,7 +977,7 @@ export function deserializeLabState(
     if (!encoded || encoded.length > 65536) return null;
     const bytes = encoded.startsWith('z.')
       ? inflateSync(fromBase64Url(encoded.slice(2)), {
-          out: new Uint8Array(131072),
+          out: new Uint8Array(MAX_LINK_JSON),
         })
       : fromBase64Url(encoded);
     const json = new TextDecoder().decode(bytes);
@@ -729,51 +995,16 @@ export function readLabState(parsed: unknown): SerializedLabState | null {
       typeof parsed.bpm !== 'number' ||
       typeof parsed.key !== 'string' ||
       typeof parsed.voiceLeading !== 'boolean' ||
-      !Array.isArray(parsed.slots) ||
       !isRecord(parsed.humanize) ||
       !isRecord(parsed.fx)
     ) {
       return null;
     }
 
-    if (parsed.slots.length < MIN_SLOTS || parsed.slots.length > MAX_SLOTS) {
+    // Without a tonic the melody has no scale, and its notes no pitch.
+    if (parsed.key && !Number.isFinite(Note.chroma(parsed.key.split(' ')[0])))
       return null;
-    }
 
-    const slots: ChordSlot[] = [];
-    for (let i = 0; i < parsed.slots.length; i++) {
-      const rawSlot = parsed.slots[i];
-      if (!isRecord(rawSlot)) return null;
-      if (
-        typeof rawSlot.id !== 'string' ||
-        typeof rawSlot.symbol !== 'string' ||
-        typeof rawSlot.beats !== 'number' ||
-        typeof rawSlot.octaveOffset !== 'number' ||
-        typeof rawSlot.muted !== 'boolean' ||
-        (rawSlot.locked !== undefined && typeof rawSlot.locked !== 'boolean') ||
-        (rawSlot.compPattern !== undefined &&
-          (typeof rawSlot.compPattern !== 'string' ||
-            !['hold', 'push', 'double', 'syncopated'].includes(
-              rawSlot.compPattern,
-            )))
-      ) {
-        return null;
-      }
-
-      slots.push({
-        id: rawSlot.id || `slot-${i + 1}`,
-        symbol: rawSlot.symbol.trim() || 'Cmaj7',
-        beats: clamp(Math.round(rawSlot.beats * 4) / 4, 0.25, 16),
-        ...(rawSlot.locked !== undefined ? { locked: rawSlot.locked } : {}),
-        ...(rawSlot.compPattern !== undefined
-          ? { compPattern: rawSlot.compPattern as ChordSlot['compPattern'] }
-          : {}),
-        octaveOffset: clamp(Math.round(rawSlot.octaveOffset), -1, 1),
-        muted: rawSlot.muted,
-      });
-    }
-
-    if (new Set(slots.map((s) => s.id)).size !== slots.length) return null;
     const h = parsed.humanize;
     const fx = parsed.fx;
     if (
@@ -797,15 +1028,15 @@ export function readLabState(parsed: unknown): SerializedLabState | null {
       reverbWet: clamp(fx.reverbWet, 0, 1),
     };
 
-    const groove = readGroove(parsed, slots, cleanFx);
-    if (
-      !groove ||
-      (parsed.customChordNotes != null && !validNotes(parsed.customChordNotes))
-    )
-      return null;
+    const content = readContent(parsed);
+    const song = readSong(parsed.song);
+    if (!content || !song) return null;
+    const mixState = readMixState(parsed, cleanFx, content.melody.instrument);
+    if (!mixState) return null;
     return {
-      ...groove,
-      customChordNotes: parsed.customChordNotes ?? null,
+      ...content,
+      ...mixState,
+      song,
       bpm: Math.round(clamp(parsed.bpm, MIN_BPM, MAX_BPM)),
       key: parsed.key.slice(0, 32) || 'C Major',
       activePresetId:
@@ -813,7 +1044,6 @@ export function readLabState(parsed: unknown): SerializedLabState | null {
           ? parsed.activePresetId
           : null,
       voiceLeading: parsed.voiceLeading,
-      slots,
       humanize: {
         strumMs: clamp(h.strumMs, 0, 30),
         timingJitterMs: clamp(h.timingJitterMs, 0, 25),
@@ -829,31 +1059,79 @@ export function readLabState(parsed: unknown): SerializedLabState | null {
 }
 
 export const SHARE_LIMIT = 7500;
-export function buildShareUrl(
+export interface ShareLink {
+  readonly url: string;
+  /** What did not fit, in words for the user. Empty when the link is complete. */
+  readonly missing: readonly string[];
+}
+
+/** Links the project; when it is too long, sounds and then phrases stay out, never the song. */
+export function buildShareLink(
   state: SerializedLabState,
   baseUrl?: string,
-): string {
+): ShareLink {
   const snapshot = extractSerializableState(state);
   const originAndPath =
     baseUrl ??
     (typeof window !== 'undefined'
       ? `${window.location.origin}${window.location.pathname}`
       : 'http://localhost/');
-  const url = new URL(originAndPath);
-  const { synths, fxRack, ...essential } = snapshot;
-  const { melody, ...progression } = essential;
-  for (const data of [
-    snapshot,
-    essential,
-    { ...progression, melody: { ...melody, phrases: {}, lockedSlots: [] } },
-  ]) {
+  const { synths, fxRack, ...rest } = snapshot;
+  const plain = {
+    ...rest,
+    // The link opens with the default rack, so only its lanes still apply.
+    song: dropStaleLanes(rest.song, createDefaultFxRack(rest.fx)),
+  };
+  const withoutPhrases = (melody: Melody): Melody => ({
+    ...melody,
+    phrases: {},
+    lockedSlots: [],
+  });
+  const bare = {
+    ...plain,
+    melody: withoutPhrases(plain.melody),
+    song: {
+      ...plain.song,
+      sections: plain.song.sections.map((s) =>
+        s.content
+          ? {
+              ...s,
+              content: {
+                ...s.content,
+                melody: withoutPhrases(s.content.melody),
+              },
+            }
+          : s,
+      ),
+    },
+  };
+  const sounds = 'synth sounds and effects';
+  for (const [data, missing] of [
+    [snapshot, []],
+    [plain, [sounds]],
+    [bare, [sounds, 'melody phrases']],
+  ] as const) {
     const bytes = new TextEncoder().encode(JSON.stringify(data));
-    if (bytes.length > 131072) continue;
-    url.searchParams.set('p', 'z.' + toBase64Url(deflateSync(bytes)));
-    if (url.href.length <= SHARE_LIMIT) return url.href;
-    url.searchParams.set('compact', '1');
+    if (bytes.length > MAX_LINK_JSON) continue;
+    const encoded = 'z.' + toBase64Url(deflateSync(bytes));
+    const url = new URL(originAndPath);
+    url.searchParams.set('p', encoded);
+    if (missing.length) url.searchParams.set('compact', '1');
+    if (url.href.length <= SHARE_LIMIT && deserializeLabState(encoded))
+      return { url: url.href, missing };
   }
   throw new Error('Project too large for a link. Export .hlab.json instead.');
+}
+
+/** A link to the complete project, or an error when it does not fit. */
+export function buildShareUrl(
+  state: SerializedLabState,
+  baseUrl?: string,
+): string {
+  const { url, missing } = buildShareLink(state, baseUrl);
+  if (missing.length)
+    throw new Error('Project too large for a link. Export .hlab.json instead.');
+  return url;
 }
 
 function remapRolls(
@@ -893,12 +1171,36 @@ function remapRolls(
   };
 }
 
+const firstActiveBlock = (song: Song) =>
+  (song.blocks.find((b) => b.sectionId === song.activeId) ?? song.blocks[0]).id;
+
+/** Editor state that has to follow a replaced project. */
+export const focusReset = (
+  state: Pick<SerializedLabState, 'song' | 'slots'>,
+) => ({
+  selectedSlotId: state.slots[0].id,
+  activeSlotIndex: -1,
+  activePadBank: 0 as const,
+  selectedBlockId: firstActiveBlock(state.song),
+  cursorBeat: 0,
+  loop: { enabled: true, start: 0, end: 0 },
+});
+
 const initialPreset = PRESETS[0];
 const initialState = presetToInitialState(initialPreset);
 
 export const useLabStore = create<LabState>((set, get) => ({
   ...initialState,
   snap: 0.25,
+  playMode: 'song',
+  selectedBlockId: firstActiveBlock(initialState.song),
+  cursorBeat: 0,
+  loop: { enabled: true, start: 0, end: 0 },
+  metronome: false,
+  countIn: false,
+  countingIn: false,
+  setBend: (patch) => set((s) => ({ bend: { ...s.bend, ...patch } })),
+  setBassStyle: (bassStyle) => set({ bassStyle }),
   setRoll: (track, notes) =>
     set((s) =>
       track === 'chords'
@@ -1035,8 +1337,7 @@ export const useLabStore = create<LabState>((set, get) => ({
       const current = s.fxRack[bus] ?? [];
       if (current.length >= MAX_FX_PER_BUS) return s;
       if (!FX_PLUGIN_LIST.some((p) => p.type === type)) return s;
-      const id = nextUniqueFxId(bus, type, current);
-      const nextInst = createFxInstance(type, id);
+      const nextInst = createFxInstance(type, freshFxId(bus, type));
       return {
         fxRack: {
           ...s.fxRack,
@@ -1049,12 +1350,8 @@ export const useLabStore = create<LabState>((set, get) => ({
       const current = s.fxRack[bus] ?? [];
       const filtered = current.filter((inst) => inst.id !== id);
       if (filtered.length === current.length) return s;
-      return {
-        fxRack: {
-          ...s.fxRack,
-          [bus]: filtered,
-        },
-      };
+      const fxRack = { ...s.fxRack, [bus]: filtered };
+      return { fxRack, song: dropStaleLanes(s.song, fxRack) };
     }),
   toggleFx: (bus, id) =>
     set((s) => {
@@ -1133,23 +1430,29 @@ export const useLabStore = create<LabState>((set, get) => ({
   resetFxRack: (bus) =>
     set((s) => {
       const defaults = createDefaultFxRack(s.fx);
-      if (!bus) {
-        return { fxRack: defaults };
-      }
-      return {
-        fxRack: {
-          ...s.fxRack,
-          [bus]: bus === 'master' ? defaults.master : [],
-        },
-      };
+      // A default effect that is still in the rack keeps its id, and so its automation.
+      const master = defaults.master.map((inst) =>
+        s.fxRack.master.some((old) => old.id === inst.id && old.type === inst.type)
+          ? inst
+          : { ...inst, id: freshFxId('master', inst.type) },
+      );
+      const fxRack = bus
+        ? { ...s.fxRack, [bus]: bus === 'master' ? master : [] }
+        : { ...defaults, master };
+      return { fxRack, song: dropStaleLanes(s.song, fxRack) };
     }),
   loadChain: (bus, index) =>
     set((s) => {
-      const inserts = createChain(bus, index);
+      const inserts = createChain(bus, index).map((inst) => ({
+        ...inst,
+        id: freshFxId(bus, inst.type),
+      }));
+      const fxRack = { ...s.fxRack, [bus]: inserts };
       const tape = inserts.find((i) => i.type === 'tape');
       const verb = inserts.find((i) => i.type === 'lofi-reverb');
       return {
-        fxRack: { ...s.fxRack, [bus]: inserts },
+        fxRack,
+        song: dropStaleLanes(s.song, fxRack),
         fx:
           bus !== 'master'
             ? s.fx
@@ -1360,7 +1663,9 @@ export const useLabStore = create<LabState>((set, get) => ({
     }),
   recordLiveMelodyStep: (midi) =>
     set((s) => {
-      if (!s.keyboardRecordEnabled || !s.isPlaying) return s;
+      if (!s.keyboardRecordEnabled || !s.isPlaying || s.countingIn) return s;
+      // While the song plays another section there is no position to record at.
+      if (s.playMode === 'song' && s.playhead.beat === undefined) return s;
       const resolved = resolveProgression(s.slots, s.voiceLeading);
       const slotIndex = s.activeSlotIndex >= 0 ? s.activeSlotIndex : 0;
       const chord = resolved[slotIndex];
@@ -1495,9 +1800,7 @@ export const useLabStore = create<LabState>((set, get) => ({
     const next = presetToInitialState(preset);
     set({
       ...next,
-      selectedSlotId: next.slots[0].id,
-      activeSlotIndex: -1,
-      activePadBank: 0,
+      ...focusReset(next),
     });
   },
 
@@ -1695,9 +1998,7 @@ export const useLabStore = create<LabState>((set, get) => ({
     set({
       ...data,
       customChordNotes: data.customChordNotes ?? null,
-      selectedSlotId: data.slots[0]?.id ?? 'slot-1',
-      activeSlotIndex: -1,
-      activePadBank: 0,
+      ...focusReset(data),
     }),
 }));
 

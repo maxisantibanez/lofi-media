@@ -123,8 +123,10 @@ describe('studio library', () => {
       expect(a[0].params).not.toBe(b[0].params);
       const store = useLabStore.getState();
       store.loadChain('chords', i);
-      store.toggleFx('chords', a[0].id);
-      expect(a[0].enabled).toBe(true);
+      const [first] = useLabStore.getState().fxRack.chords;
+      store.toggleFx('chords', first.id);
+      expect(first.enabled).toBe(true);
+      expect(useLabStore.getState().fxRack.chords[0].enabled).toBe(false);
     });
     expect(JSON.stringify(FX_PLUGINS)).toBe(before);
   });

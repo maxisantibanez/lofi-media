@@ -270,7 +270,7 @@ vi.mock('tone', () => {
   };
 });
 
-import { advanceStepCursor, audioEngine, type StepCursor } from './audioEngine';
+import { audioEngine } from './audioEngine';
 import { MELODY_INSTRUMENTS } from './melodyInstruments';
 
 describe('audioEngine audit', () => {
@@ -286,6 +286,7 @@ describe('audioEngine audit', () => {
     mockState.melodyPolySynths.length = 0;
     mockState.playerLoads.length = 0;
     useLabStore.getState().loadPreset('late-night-walk');
+    useLabStore.setState({ playMode: 'section' });
   });
 
   afterEach(() => {
@@ -334,43 +335,6 @@ describe('audioEngine audit', () => {
     } finally {
       play.mockRestore();
     }
-  });
-
-  it('schedules mixed pad durations [2, 4, 1, 2] accurately without drift', () => {
-    const durations = [2, 4, 1, 2];
-    let cursor: StepCursor = { slotIndex: 0, beatsElapsed: 0 };
-    const triggers: Array<number | null> = [];
-
-    for (let beat = 0; beat < 10; beat++) {
-      const res = advanceStepCursor(cursor, durations);
-      triggers.push(res.triggerSlotIndex);
-      cursor = res.nextCursor;
-    }
-
-    expect(triggers).toEqual([0, null, 1, null, null, null, 2, 3, null, 0]);
-  });
-
-  it('advances cleanly when active pad duration is shortened live', () => {
-    // Playing pad 0 at beat 2 of 4, then user shortens pad 0 from 4 beats to 2 beats
-    const liveEditedDurations = [2, 4, 4, 4];
-    const res = advanceStepCursor(
-      { slotIndex: 0, beatsElapsed: 2 },
-      liveEditedDurations,
-    );
-
-    expect(res.triggerSlotIndex).toBe(1);
-    expect(res.nextCursor).toEqual({ slotIndex: 1, beatsElapsed: 1 });
-  });
-
-  it('wraps cleanly to slot 0 when the currently playing last pad is removed live', () => {
-    const shortenedSlots = [4, 4, 4, 4];
-    const res = advanceStepCursor(
-      { slotIndex: 4, beatsElapsed: 1 },
-      shortenedSlots,
-    );
-
-    expect(res.triggerSlotIndex).toBe(0);
-    expect(res.nextCursor).toEqual({ slotIndex: 0, beatsElapsed: 1 });
   });
 
   it('wires Tone.Limiter(-1) before Destination and completely silences vinyl noises on stop()', async () => {

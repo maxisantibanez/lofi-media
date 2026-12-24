@@ -438,6 +438,33 @@
     gap: 14px;
   }
 }
+/* The same pad is anywhere from 105 to 290 px wide, whatever the viewport says. */
+.pad {
+  container-type: inline-size;
+}
+@container (max-width: 160px) {
+  .dock .bank .pad .face {
+    padding-inline: 6px;
+    font-size: 10px;
+  }
+  .dock .bank .pad .face i {
+    margin-right: 3px;
+  }
+  .dock .bank .pad .face strong {
+    font-size: 22px;
+  }
+  .dock .bank .pad.pad > div {
+    right: 2px;
+  }
+  .dock .bank .pad.pad > div button {
+    width: 24px;
+  }
+}
+@media (min-width: 931px) and (max-width: 1200px) {
+  .dock .bank {
+    gap: 9px;
+  }
+}
 @media (max-width: 1120px) {
   .pads .rail small {
     display: none;
