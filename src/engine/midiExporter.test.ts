@@ -6,12 +6,21 @@ import type {
   Bend,
   PianoRollNote,
   SerializedLabState,
-  SongBlock,
 } from '../types/music';
 import { MAX_BEND_DEPTH, defaultBend, sampleBend } from './bend';
 import { defaultDrums, patterns } from './drumEngine';
 import { defaultMelody } from './melodyEngine';
+import { fromSections, type Block, type SectionSong } from './arranger';
 import { buildSongMidi, type MidiOptions } from './midiExporter';
+
+/** A state whose song is described as a row of sections. */
+const withSections = (
+  state: SerializedLabState,
+  old: SectionSong,
+): SerializedLabState => {
+  const { live, song } = fromSections(state, old);
+  return { ...state, ...live, song };
+};
 
 /** The first preset with a plain groove, so each test turns on only what it checks. */
 const lab = (patch: Partial<SerializedLabState> = {}): SerializedLabState => ({
@@ -39,7 +48,7 @@ const parse = (
   mode: 'section' | 'song' = 'section',
   options?: MidiOptions,
 ) => new Midi(buildSongMidi(state, mode, options).toArray());
-const block = (patch: Partial<SongBlock> = {}): SongBlock => ({
+const block = (patch: Partial<Block> = {}): Block => ({
   id: 'block-1',
   sectionId: 'a',
   muted: [],
@@ -100,7 +109,8 @@ describe('midiExporter', () => {
             { ...note, id: 'b', midi: 76 },
           ],
         },
-        customChordNotes: [note, { ...note, id: 'b', midi: 42 }],
+        customChordNotes: [note],
+        bassNotes: [{ ...note, id: 'b', midi: 42 }],
       }),
     );
     expect(file.tracks.map((t) => t.channel)).toEqual([0, 1, 2, 9]);
@@ -154,7 +164,8 @@ describe('midiExporter', () => {
   it('exports a Format 1 MIDI with exactly 2 tracks, exact BPM, non-negative times, bounded velocities, and slash bass', () => {
     const preset = PRESETS[0]; // Late Night Walk: Fmaj7 -> C/E -> Am9 -> Em/G at 82 BPM
     const parsed = parse(
-      lab({
+      withSections(
+        lab({
         bpm: preset.bpm,
         humanize: {
           ...DEFAULT_HUMANIZE,
@@ -162,7 +173,11 @@ describe('midiExporter', () => {
           velocityVariance: 0.35,
           seed: 77,
         },
-      }),
+        }),
+        // Melody and drums are off, so they get no clips.
+        { activeId: 'a', sections: [{ id: 'a', name: 'A' }], blocks: [block()] },
+      ),
+      'song',
     );
     expect(parsed.tracks.map((t) => t.name)).toEqual(['Chords', 'Bass']);
     expect(parsed.header.tempos.length).toBeGreaterThanOrEqual(1);
@@ -244,24 +259,22 @@ describe('section markers', () => {
   it('writes only text that a byte-based file can hold', () => {
     const named = ['Café 🎵', 'Señal “ß” — 2', 'Žluťoučký', '🎵', '夜'];
     const file = parse(
-      lab({
-        song: {
-          activeId: 's0',
-          sections: named.map((name, i) => ({
-            id: `s${i}`,
-            name,
-            content: i ? lab() : undefined,
-          })),
-          blocks: named.map((_, i) =>
-            block({ id: `block-${i + 1}`, sectionId: `s${i}` }),
-          ),
-        },
+      withSections(lab(), {
+        activeId: 's0',
+        sections: named.map((name, i) => ({
+          id: `s${i}`,
+          name,
+          content: i ? lab() : undefined,
+        })),
+        blocks: named.map((_, i) =>
+          block({ id: `block-${i + 1}`, sectionId: `s${i}` }),
+        ),
       }),
       'song',
     );
     expect(
       file.header.meta.filter((m) => m.type === 'marker').map((m) => m.text),
-    ).toEqual(['Café', 'Señal "ß" - 2', 'Zlutoucký', 'Section 4', 'Section 5']);
+    ).toEqual(['Café', 'Señal "ß" - 2', 'Zlutoucký', 'Part 4', 'Part 5']);
   });
 });
 
@@ -382,9 +395,9 @@ describe('bend export', () => {
 
   it('recentres a channel before an unbent note and declares every bend range', () => {
     const file = parse(
-      lab({
-        bend: bendOf({ mode: 'mpe', shape: 'rise', depth: 5 }),
-        song: {
+      withSections(
+        lab({ bend: bendOf({ mode: 'mpe', shape: 'rise', depth: 5 }) }),
+        {
           activeId: 'a',
           sections: [
             { id: 'a', name: 'Bent' },
@@ -394,7 +407,7 @@ describe('bend export', () => {
             block({ id: `block-${i + 1}`, sectionId }),
           ),
         },
-      }),
+      ),
       'song',
     );
     const { ppq } = file.header;
@@ -418,9 +431,9 @@ describe('bend export', () => {
 
   it('follows the depth lane while a note is held', () => {
     const file = parse(
-      {
-        ...drawnState([drawn(4, 8)], { shape: 'square', lengthBeats: 32 }),
-        song: {
+      withSections(
+        drawnState([drawn(4, 8)], { shape: 'square', lengthBeats: 32 }),
+        {
           activeId: 'a',
           sections: [{ id: 'a', name: 'A' }],
           blocks: [
@@ -434,7 +447,7 @@ describe('bend export', () => {
             }),
           ],
         },
-      },
+      ),
       'song',
     );
     const { ppq } = file.header;
@@ -468,11 +481,14 @@ describe('bend export', () => {
 
     const tape = new Midi(
       buildSongMidi(
-        drawnState([...chord, { ...drawn(0, 4, 41), id: 'low', voice: 'bass' }], {
+        {
+          ...drawnState(chord, {
           tuning: 'tape',
           shape: 'rise-hold',
           depth: 2,
-        }),
+          }),
+          bassNotes: [{ ...drawn(0, 4, 41), id: 'low', voice: 'bass' }],
+        },
         'section',
       ).toArray(),
     );

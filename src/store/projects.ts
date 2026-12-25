@@ -56,8 +56,18 @@ export function parseProject(text: string): Project | null {
           bassStyle: state?.bassStyle,
           bend: state?.bend,
           drumKit: state?.drumKit,
-          song: state?.song,
+          bassNotes: null,
           ...file.state,
+          // Older songs are rebuilt as clips, so there is nothing left to compare them with.
+          ...(Array.isArray(file.state.song?.clips)
+            ? {}
+            : {
+                song: state.song,
+                bassNotes: state.bassNotes,
+                customChordNotes: state.customChordNotes,
+                melody: state.melody,
+                drums: state.drums,
+              }),
         },
         state,
       )) return null;
@@ -89,11 +99,12 @@ export function downloadProject(state: SerializedLabState, name: string) {
 }
 
 export function makeProject(state: SerializedLabState, name: string): Project {
-  const contents = [state, ...state.song.sections.map((s) => s.content)];
+  const contents = [state, ...state.song.patterns.map((p) => p.content)];
   if (
     contents.some(
       (c) =>
-        (c?.melody.notes?.length ?? 0) > MAX_NOTES ||
+        (c?.melody?.notes?.length ?? 0) > MAX_NOTES ||
+        (c?.bassNotes?.length ?? 0) > MAX_NOTES ||
         (c?.customChordNotes?.length ?? 0) > MAX_NOTES,
     )
   )

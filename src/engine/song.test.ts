@@ -2,14 +2,21 @@ import { Midi } from '@tonejs/midi';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { clearHistory, redo, undo, useHistory } from '../store/history';
 import {
+  addPattern,
   buildSong,
-  duplicateBlock,
-  makeVariation,
-  moveBlock,
-  removeBlock,
-  selectBlock,
+  clipsInPart,
+  commitClips,
+  deleteClips,
+  deletePattern,
+  duplicateClips,
+  makeUnique,
+  newClip,
+  pasteClips,
+  placePattern,
+  selectClips,
   setLane,
-  toggleBlockTrack,
+  splitClips,
+  toggleClipMute,
 } from '../store/songActions';
 import {
   deserializeLabState,
@@ -18,6 +25,8 @@ import {
   serializeLabState,
   useLabStore,
 } from '../store/useLabStore';
+import type { Clip, Track } from '../types/music';
+import { fromSections } from './arranger';
 import { automationAt } from './automation';
 import {
   BEND_SHAPES,
@@ -29,116 +38,283 @@ import {
 import { defaultDrums, drumHits, patterns } from './drumEngine';
 import { buildSongMidi } from './midiExporter';
 import { chordNotes } from './roll';
-import { compileTimeline, pickContent, placeBlocks, songLanes } from './song';
+import {
+  clipEnd,
+  compileTimeline,
+  findPattern,
+  liveContent,
+  songBeats,
+} from './song';
 import { resolveProgression } from './voiceLeading';
 
 const state = () => useLabStore.getState();
-const order = () => state().song.blocks.map((b) => b.sectionId);
+const on = (track: Track) =>
+  state().song.clips.filter(
+    (c) => findPattern(state().song, c.patternId).track === track,
+  );
+const spans = (track: Track) =>
+  on(track).map((c) => [
+    findPattern(state().song, c.patternId).name,
+    c.start,
+    c.length,
+    ...(c.offset ? [c.offset] : []),
+  ]);
+const clipAt = (track: Track, beat: number): Clip =>
+  on(track).find((c) => c.start <= beat && clipEnd(c) > beat)!;
+const heard = (track: Track, from: number, to: number) =>
+  compileTimeline(state(), 'song')
+    .ticks.slice(from * 4, to * 4)
+    .flatMap((t) => t.notes.filter((n) => n.track === track))
+    .map((n) => [n.startBeat - from, n.midi, n.durationBeats]);
 
 beforeEach(() => {
   state().loadPreset('late-night-walk');
   clearHistory();
 });
 
-describe('song form', () => {
-  it('compiles blocks back to back and drops the tracks a block mutes', () => {
+describe('clips', () => {
+  it('plays every track on its own, only where it has clips', () => {
     const { ticks } = compileTimeline(state(), 'song');
     expect(ticks).toHaveLength(8 * 4 * 16);
     expect(ticks[16].slotIndex).toBe(1);
-    const inBlock = (i: number) => ticks.filter((t) => t.blockIndex === i);
-    const plays = (i: number, track: string) =>
-      inBlock(i).some((t) => t.notes.some((n) => n.track === track));
-    expect(plays(1, 'melody')).toBe(false);
-    expect(plays(2, 'melody')).toBe(true);
-    toggleBlockTrack('block-3', 'melody');
-    const muted = compileTimeline(state(), 'song').ticks;
-    expect(
-      muted.some(
-        (t) => t.blockIndex === 2 && t.notes.some((n) => n.track === 'melody'),
-      ),
-    ).toBe(false);
+    expect(heard('melody', 16, 32)).toEqual([]);
+    expect(heard('melody', 32, 48).length).toBeGreaterThan(0);
+    expect(ticks[0].drums).toBeNull();
+    const before = heard('bass', 32, 48);
+    toggleClipMute([clipAt('melody', 32).id]);
+    expect(heard('melody', 32, 48)).toEqual([]);
+    deleteClips([clipAt('chords', 32).id]);
+    expect(heard('chords', 32, 48)).toEqual([]);
+    // Without chords the bass keeps the harmony of the open pattern.
+    expect(heard('bass', 32, 48)).toEqual(before);
   });
 
-  it('follows mixed pad lengths inside a section', () => {
+  it('follows mixed pad lengths', () => {
     const [a, b, c] = state().slots;
     useLabStore.setState({
       slots: [
         { ...a, beats: 2 },
         { ...b, beats: 0.5 },
-        { ...c, beats: 1.5 },
+        { ...c, beats: 5.5 },
       ],
     });
     const { ticks } = compileTimeline(state(), 'section');
     expect(ticks.map((t) => t.slotIndex)).toEqual([
       ...Array(8).fill(0),
       ...Array(2).fill(1),
-      ...Array(6).fill(2),
+      ...Array(22).fill(2),
     ]);
   });
 
-  it('keeps edits when switching sections and separates variations', () => {
+  it('repeats a pattern to fill a longer clip and cuts notes at a shorter one', () => {
+    const clip = clipAt('bass', 16);
+    const once = heard('bass', 16, 32);
+    deleteClips(state().song.clips.filter((c) => c.start >= 32).map((c) => c.id));
+    const chords = clipAt('chords', 16);
+    commitClips([
+      { ...clip, length: 40 },
+      { ...chords, length: 40 },
+    ]);
+    expect(heard('bass', 32, 48)).toEqual(once);
+    commitClips([{ ...state().song.clips.find((c) => c.id === chords.id)!, length: 3 }]);
+    for (const [start, , length] of heard('chords', 16, 32))
+      expect(start + length).toBeLessThanOrEqual(3);
+  });
+
+  it('starts inside the pattern when a clip is split or trimmed', () => {
+    const whole = heard('chords', 16, 32);
+    const { id } = clipAt('chords', 16);
+    splitClips([id], 24);
+    expect(spans('chords').slice(1, 3)).toEqual([
+      ['Verse chords', 16, 8],
+      ['Verse chords', 24, 8, 8],
+    ]);
+    expect(heard('chords', 16, 32).map(([at, midi]) => [at, midi])).toEqual(
+      whole.map(([at, midi]) => [at, midi]),
+    );
+  });
+
+  it('lets a dropped clip cover others on its track only', () => {
+    const clip = newClip(state().song.active.drums, 40, 16);
+    commitClips([clip]);
+    expect(spans('drums').slice(1, 4)).toEqual([
+      ['Verse beat', 32, 8],
+      ['Verse beat', 40, 16],
+      ['Chorus beat', 56, 8],
+    ]);
+    expect(spans('chords')).toHaveLength(8);
+    // Two bars into a two-bar beat is its beginning again.
+    expect(clipAt('drums', 56).offset).toBeUndefined();
+    const ends: Partial<Record<Track, number>> = {};
+    for (const c of state().song.clips) {
+      const { track } = findPattern(state().song, c.patternId);
+      expect(c.start).toBeGreaterThanOrEqual(ends[track] ?? 0);
+      ends[track] = clipEnd(c);
+    }
+  });
+
+  it('duplicates and pastes a selection with its distances', () => {
+    const part = clipsInPart(64);
+    expect(part).toHaveLength(4);
+    selectClips(part);
+    const clips = state().song.clips.filter((c) => part.includes(c.id));
+    pasteClips(clips, 200);
+    expect(on('drums').at(-1)?.start).toBe(200);
+    expect(songBeats(state().song)).toBe(216);
+    duplicateClips(state().selectedClipIds);
+    expect(songBeats(state().song)).toBe(232);
+    expect(state().selectedClipIds).toHaveLength(4);
+  });
+
+  it('adds a pattern at the playhead, or after what is already there', () => {
+    const { melody } = state().song.active;
+    useLabStore.setState({ cursorBeat: 5 });
+    placePattern(melody);
+    expect(clipAt('melody', 4).start).toBe(4);
+    placePattern(melody);
+    expect(on('melody').at(-1)?.start).toBe(112);
+  });
+});
+
+describe('patterns', () => {
+  it('keeps edits when another pattern opens, and shares them between clips', () => {
     state().updateSlot('slot-1', { symbol: 'Dm9' });
-    selectBlock('block-4');
-    expect(state().song.activeId).toBe('chorus');
+    selectClips([clipAt('chords', 48).id]);
     expect(state().slots).toHaveLength(5);
-    selectBlock('block-3');
+    selectClips([clipAt('chords', 32).id]);
     expect(state().slots[0].symbol).toBe('Dm9');
-    makeVariation();
+    const { id } = clipAt('chords', 32);
+    makeUnique(id);
     state().updateSlot('slot-1', { symbol: 'Gm7' });
-    selectBlock('block-2');
+    expect(findPattern(state().song, clipAt('chords', 32).patternId).name).toBe(
+      'Verse chords 2',
+    );
+    selectClips([clipAt('chords', 16).id]);
     expect(state().slots[0].symbol).toBe('Dm9');
-    expect(state().song.sections.at(-1)?.name).toBe('Verse 2');
   });
 
-  it('moves, repeats and removes blocks together with their automation', () => {
-    setLane('vol:drums', [
-      { beat: 0, value: 0.2 },
-      { beat: 40, value: 0.9 },
-    ]);
-    moveBlock('block-3', 0);
-    expect(songLanes(placeBlocks(state())).get('vol:drums')).toEqual([
-      { beat: 8, value: 0.9 },
-      { beat: 16, value: 0.2 },
-    ]);
-    duplicateBlock('block-3');
-    expect(songLanes(placeBlocks(state())).get('vol:drums')).toHaveLength(3);
-    removeBlock('block-3');
-    expect(order()).toHaveLength(8);
-    for (const { id } of [...state().song.blocks]) removeBlock(id);
-    expect(order()).toHaveLength(1);
+  it('opens the chords that play under a melody clip', () => {
+    selectClips([clipAt('melody', 48).id]);
+    const { song } = state();
+    expect(findPattern(song, song.active.melody).name).toBe('Chorus lead');
+    expect(findPattern(song, song.active.chords).name).toBe('Chorus chords');
   });
 
-  it('round-trips whole songs and opens files from before the arrangement', () => {
+  it('deletes a pattern with its clips, but never the last one', () => {
+    const id = state().song.active.drums;
+    deletePattern(id);
+    expect(spans('drums').some(([name]) => name === 'Verse beat')).toBe(false);
+    for (const p of state().song.patterns.filter((x) => x.track === 'drums'))
+      deletePattern(p.id);
+    const left = state().song.patterns.filter((p) => p.track === 'drums');
+    expect(left).toHaveLength(1);
+    expect(left[0].content).toBeUndefined();
+    expect(state().song.active.drums).toBe(left[0].id);
+  });
+
+  it('gives drawn bass and melody a loop of their own', () => {
+    state().setRoll('bass', [
+      { id: 'x', midi: 40, startBeat: 0, durationBeats: 1, velocity: 0.8 },
+    ]);
+    const id = state().song.active.bass;
+    expect(findPattern(state().song, id).beats).toBe(16);
+    useLabStore.setState((s) => ({
+      song: {
+        ...s.song,
+        patterns: s.song.patterns.map((p) => (p.id === id ? { ...p, beats: 4 } : p)),
+      },
+    }));
+    expect(heard('bass', 16, 32)).toEqual(
+      [0, 4, 8, 12].map((at) => [at, 40, 1]),
+    );
+    // A loop shorter than the chords is not cut when they change.
+    state().updateSlot('slot-1', { beats: 2 });
+    expect(state().bassNotes).toHaveLength(1);
+  });
+});
+
+describe('project', () => {
+  it('round-trips a song and rejects broken ones', () => {
     state().setBend({ enabled: true, shape: 'scoop', heights: [-0.5, 0, 0] });
     setLane('fx:master:mix:master-lofi-reverb-2', [{ beat: 3, value: 0.4 }]);
+    addPattern('melody', 'Mine', undefined);
+    splitClips([clipAt('chords', 0).id], 5);
     const snapshot = extractSerializableState(state());
     expect(deserializeLabState(serializeLabState(snapshot))).toEqual(snapshot);
-    const { song, bend, bassStyle, ...old } = snapshot;
-    const opened = readLabState(old)!;
-    expect(opened.song.blocks).toHaveLength(1);
-    expect(opened.bassStyle).toBe('sustain');
+    const { song } = snapshot;
+    const [first, second] = song.clips;
     for (const broken of [
-      { ...song, activeId: 'missing' },
-      { ...song, blocks: [] },
-      { ...song, blocks: [{ ...song.blocks[0], sectionId: 'missing' }] },
-      { ...song, sections: song.sections.map(({ id, name }) => ({ id, name })) },
+      { ...song, clips: [{ ...first, patternId: 'missing' }] },
+      { ...song, clips: [first, { ...first, id: 'over', start: 2 }] },
+      { ...song, clips: [first, { ...second, id: first.id }] },
+      { ...song, clips: [{ ...first, start: 0.1 }] },
+      { ...song, clips: [{ ...first, length: 0 }] },
+      { ...song, patterns: song.patterns.filter((p) => p.track !== 'bass') },
+      { ...song, patterns: song.patterns.map(({ content: _c, ...p }) => p) },
     ])
       expect(readLabState({ ...snapshot, song: broken })).toBeNull();
   });
 
-  it('undoes and redoes edits, but not moving between sections', () => {
+  it('turns songs made of sections into clips', () => {
+    const live = liveContent(state());
+    const { song: _song, ...rest } = extractSerializableState(state());
+    const quiet = { ...live, melody: { ...live.melody, enabled: false } };
+    const old = {
+      ...rest,
+      song: {
+        activeId: 'a',
+        sections: [
+          { id: 'a', name: 'Verse' },
+          { id: 'b', name: 'Break', content: quiet },
+        ],
+        blocks: [
+          { id: '1', sectionId: 'a', muted: ['bass'], fill: true, automation: {} },
+          {
+            id: '2',
+            sectionId: 'b',
+            muted: [],
+            fill: false,
+            automation: { 'vol:drums': [{ beat: 2, value: 0.5 }] },
+          },
+        ],
+      },
+    };
+    const { song } = readLabState(old)!;
+    expect(song.markers).toEqual([
+      { beat: 0, name: 'Verse' },
+      { beat: 16, name: 'Break' },
+    ]);
+    expect(song.automation).toEqual({ 'vol:drums': [{ beat: 18, value: 0.5 }] });
+    const tracks = (start: number) =>
+      song.clips
+        .filter((c) => c.start === start)
+        .map((c) => findPattern(song, c.patternId).track);
+    expect(tracks(0)).toEqual(['chords', 'melody', 'drums']);
+    expect(tracks(16)).toEqual(['chords', 'bass', 'drums']);
+    // Equal parts of different sections are one pattern.
+    expect(song.patterns.filter((p) => p.track === 'chords')).toHaveLength(1);
+    expect(song.clips.filter((c) => c.fill)).toHaveLength(1);
+    // Files from before sections existed are a single loop.
+    const { song: _old, bend: _bend, bassStyle: _style, bassNotes: _notes, ...oldest } = old;
+    const opened = readLabState(oldest)!;
+    expect(songBeats(opened.song)).toBe(16);
+    expect(opened.bassStyle).toBe('sustain');
+  });
+
+  it('undoes and redoes edits, but not opening patterns', () => {
     state().setBpm(100);
-    selectBlock('block-4');
+    selectClips([clipAt('chords', 48).id]);
     undo();
     expect(state().bpm).toBe(82);
-    expect(state().song.activeId).toBe('verse');
+    expect(state().slots).toHaveLength(4);
     expect(useHistory.getState()).toEqual({ canUndo: false, canRedo: true });
     redo();
     expect(state().bpm).toBe(100);
     buildSong();
-    duplicateBlock('block-1');
+    const { clips } = state().song;
+    deleteClips([clips[0].id]);
     undo();
-    expect(order()).toHaveLength(8);
+    expect(state().song.clips).toEqual(clips);
   });
 });
 
@@ -176,7 +352,7 @@ describe('groove', () => {
   });
 });
 
-describe('block fills', () => {
+describe('clip fills', () => {
   const silent = {
     ...defaultDrums,
     enabled: true,
@@ -196,12 +372,12 @@ describe('block fills', () => {
   const played = (lengths: number[], target: number) => {
     const [slot] = state().slots;
     const content = (beats: number) => ({
-      ...pickContent(state()),
+      ...liveContent(state()),
       slots: [{ ...slot, beats }],
       drums: silent,
       customChordNotes: null,
     });
-    const song = {
+    const { live, song } = fromSections(content(lengths[0]), {
       activeId: 's0',
       sections: lengths.map((beats, i) => ({
         id: `s${i}`,
@@ -215,27 +391,26 @@ describe('block fills', () => {
         fill: i === target,
         automation: {},
       })),
-    };
+    });
     useLabStore.setState({
-      ...content(lengths[0]),
+      ...live,
       song,
       humanize: { ...state().humanize, seed: 5 },
     });
-    return compileTimeline(state(), 'song').ticks.flatMap((tick, index) =>
-      tick.blockIndex === target
-        ? [
-            drumHits(tick.drums!, tick.step, 82, {
-              bar: Math.floor(index / 16),
-              fill: tick.fill,
-              seed: 5,
-            }).map((h) => [h.channel, h.velocity]),
-          ]
-        : [],
-    );
+    const start = lengths.slice(0, target).reduce((a, b) => a + b, 0) * 4;
+    return compileTimeline(state(), 'song')
+      .ticks.slice(start, start + lengths[target] * 4)
+      .map((tick) => {
+        const { drums, step, bar, fill } = tick.drums!;
+        return drumHits(drums, step, 82, { bar, fill, seed: 5 }).map((h) => [
+          h.channel,
+          h.velocity,
+        ]);
+      });
   };
 
   it.each([0.25, 1, 2, 4, 5, 6, 7, 8])(
-    'ends the fill with the last sixteenth of a block of %s beats',
+    'ends the fill with the last sixteenth of a clip of %s beats',
     (beats) => {
       const steps = played([beats], 0);
       const size = Math.min(8, beats * 4);
@@ -311,7 +486,7 @@ describe('chord bend', () => {
     expect(channels).toContain(3);
     expect(
       song.header.meta.filter((m) => m.type === 'marker').map((m) => m.text),
-    ).toEqual(placeBlocks(state()).map((b) => b.section.name));
+    ).toEqual(state().song.markers.map((m) => m.name));
   });
 });
 

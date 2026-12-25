@@ -11,90 +11,131 @@ vi.mock('../engine/audioEngine', async () => {
   };
 });
 
-import { MAX_SECTIONS, pickContent } from '../engine/song';
+import { findPattern } from '../engine/song';
 import { clearHistory, undo } from '../store/history';
-import { buildSong, renameSection } from '../store/songActions';
 import { useLabStore } from '../store/useLabStore';
+import type { Track } from '../types/music';
+import { Browser } from './Browser';
 import { Timeline } from './Timeline';
 
 const initial = useLabStore.getState();
 const state = () => useLabStore.getState();
 const button = (name: string | RegExp) =>
   screen.getByRole<HTMLButtonElement>('button', { name });
+const spans = (track: Track) =>
+  state()
+    .song.clips.filter((c) => findPattern(state().song, c.patternId).track === track)
+    .map((c) => [c.start, c.length]);
+/** Pixels per beat on screen. jsdom lays nothing out, so every lane starts at zero. */
+const zoom = () =>
+  parseFloat(
+    document.querySelector<HTMLElement>('.tl-grid')!.style.getPropertyValue('--beat'),
+  );
+const lanes = () => document.querySelector('.tl-lanes')!;
+const lane = (track: Track) =>
+  document.querySelector(`.tl-lane[data-track="${track}"]`)!;
+const clip = (name: string) => button(new RegExp(`^${name}, `));
 
-/** Adds sections that no block uses. */
-const addUnused = (count: number) =>
-  useLabStore.setState((s) => ({
-    song: {
-      ...s.song,
-      sections: [
-        ...s.song.sections,
-        ...Array.from({ length: count }, (_, i) => ({
-          id: `spare-${i}`,
-          name: `Spare ${i}`,
-          content: pickContent(s),
-        })),
-      ],
-    },
-  }));
-
+// jsdom has no pointer events, so they would arrive without coordinates.
+class TestPointerEvent extends MouseEvent {
+  readonly pointerId = 1;
+}
 beforeEach(() => {
+  vi.stubGlobal('PointerEvent', TestPointerEvent);
+  Element.prototype.setPointerCapture = vi.fn();
   useLabStore.setState(initial, true);
-  buildSong();
+  state().loadPreset('late-night-walk');
   clearHistory();
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
-describe('section list', () => {
-  it('explains why no variation can be made when the song is full', () => {
+describe('drawing', () => {
+  const drag = (target: Element, from: number, to: number, more = {}) => {
+    // Far from the edges, where dragging also scrolls.
+    document.querySelector('.tl-scroll')!.getBoundingClientRect = () =>
+      ({ left: -1000, right: 8000 }) as DOMRect;
+    const at = (beat: number) => ({ clientX: beat * zoom(), button: 0, ...more });
+    fireEvent.pointerDown(target, at(from));
+    fireEvent.pointerMove(lanes(), at(to));
+    fireEvent.pointerUp(lanes(), at(to));
+  };
+
+  it('adds the open pattern where an empty lane is clicked', () => {
     render(<Timeline />);
-    expect(button('Make variation').disabled).toBe(false);
-    act(() => addUnused(MAX_SECTIONS - state().song.sections.length));
-    expect(button('Make variation').disabled).toBe(true);
-    expect(button('Make variation').title).toContain('Delete an unused one');
+    fireEvent.pointerDown(lane('melody'), { clientX: 6 * zoom(), button: 0 });
+    fireEvent.pointerUp(lanes(), { clientX: 6 * zoom() });
+    expect(spans('melody')[0]).toEqual([4, 16]);
+    expect(state().activeChannel).toBe('melody');
+    act(() => undo());
+    expect(spans('melody')[0]).toEqual([32, 16]);
   });
 
-  it('lists unused sections and deletes them, keeping keyboard focus', () => {
-    addUnused(2);
+  it('moves clips by whole steps, and copies them with Alt', () => {
     render(<Timeline />);
-    fireEvent.click(button('Unused (2)'));
-    fireEvent.click(button('Delete unused section Spare 0'));
-    expect(state().song.sections.some((s) => s.name === 'Spare 0')).toBe(false);
-    expect(document.activeElement).toBe(button('Delete unused section Spare 1'));
-    fireEvent.click(button('Delete unused section Spare 1'));
-    expect(screen.queryByRole('button', { name: /^Unused/ })).toBeNull();
+    drag(clip('Bridge beat'), 70, 119);
+    expect(spans('drums').at(-1)).toEqual([112, 16]);
+    drag(clip('Bridge beat'), 120, 136, { altKey: true });
+    expect(spans('drums').slice(-2)).toEqual([
+      [112, 16],
+      [128, 16],
+    ]);
+  });
+
+  it('leaves a clip alone when it is only clicked', () => {
+    render(<Timeline />);
+    const { song } = state();
+    drag(clip('Bridge beat'), 70, 70.1);
+    expect(state().song.clips).toBe(song.clips);
+    expect(state().selectedClipIds).toHaveLength(1);
+  });
+
+  it('answers the keys of the selection', () => {
+    render(<Timeline />);
+    drag(clip('Bridge beat'), 70, 70);
+    fireEvent.keyDown(document.body, { key: 'd', ctrlKey: true });
+    expect(state().song.clips.filter((c) => c.start === 80)).toHaveLength(4);
+    fireEvent.keyDown(document.body, { key: 'Delete' });
+    expect(spans('drums').some(([start]) => start === 80)).toBe(false);
+    act(() => undo());
+    expect(spans('drums').some(([start]) => start === 80)).toBe(true);
+  });
+
+  it('keeps its keys out of text fields', () => {
+    render(<Timeline />);
+    drag(clip('Bridge beat'), 70, 70);
+    fireEvent.contextMenu(clip('Bridge beat'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Rename pattern' }));
+    const field = screen.getByLabelText<HTMLInputElement>('Pattern name');
+    const count = state().song.clips.length;
+    fireEvent.keyDown(field, { key: 'Delete' });
+    expect(state().song.clips).toHaveLength(count);
+    fireEvent.change(field, { target: { value: 'Dust' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(clip('Dust')).toBeTruthy();
   });
 });
 
-describe('section name', () => {
-  const field = () => screen.getByLabelText<HTMLInputElement>('Section');
+describe('browser', () => {
+  it('creates a pattern, adds it to the song and repeats ideas instead of copying them', () => {
+    render(<Browser />);
+    fireEvent.click(button('New drums pattern'));
+    const { song, activeChannel } = state();
+    expect(activeChannel).toBe('drums');
+    expect(findPattern(song, song.active.drums).name).toBe('New beat');
+    fireEvent.click(button('Add New beat to the song'));
+    expect(spans('drums')[0]).toEqual([0, 4]);
 
-  it('follows undo and does not apply the old text again on blur', () => {
-    render(<Timeline />);
-    fireEvent.change(field(), { target: { value: 'Hook' } });
-    fireEvent.blur(field());
-    expect(field().value).toBe('Hook');
-    act(() => undo());
-    expect(field().value).toBe('Verse');
-    const { song } = state();
-    fireEvent.focus(field());
-    fireEvent.blur(field());
-    expect(state().song).toBe(song);
-  });
-
-  it('drops a draft on Escape, on empty text and on an outside rename', () => {
-    render(<Timeline />);
-    const { song } = state();
-    fireEvent.change(field(), { target: { value: 'Oops' } });
-    fireEvent.keyDown(field(), { key: 'Escape' });
-    expect(field().value).toBe('Verse');
-    fireEvent.change(field(), { target: { value: '  ' } });
-    fireEvent.blur(field());
-    expect(state().song).toBe(song);
-    fireEvent.change(field(), { target: { value: 'Half' } });
-    act(() => renameSection('verse', 'Refrain'));
-    fireEvent.blur(field());
-    expect(field().value).toBe('Refrain');
+    fireEvent.click(button('Library'));
+    const idea = button(/^House Four/);
+    fireEvent.click(idea);
+    fireEvent.click(idea);
+    expect(
+      state().song.patterns.filter((p) => p.name.startsWith('House Four')),
+    ).toHaveLength(1);
+    expect(spans('drums').slice(-2).map(([, length]) => length)).toContain(8);
   });
 });
 
@@ -163,13 +204,3 @@ describe('keyboard', () => {
   });
 });
 
-it('gives every arrangement button its own name', () => {
-  render(<Timeline />);
-  const names = [
-    ...document.querySelectorAll('.section-head, .clip-face, .clip-power'),
-  ].map((el) => el.getAttribute('aria-label'));
-  expect(new Set(names).size).toBe(names.length);
-  expect(button('Edit chords in Verse, block 2')).toBeTruthy();
-  expect(button('Play chords in Verse, block 3')).toBeTruthy();
-  expect(button('Verse, block 3, Fill')).toBeTruthy();
-});

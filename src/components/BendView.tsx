@@ -19,6 +19,7 @@ import {
   maxDepth,
 } from '../engine/bend';
 import { useLabStore } from '../store/useLabStore';
+import { useOpenName } from './Browser';
 import type { Bend, BendMode, BendTuning } from '../types/music';
 import './bend.css';
 
@@ -116,9 +117,7 @@ export function BendView() {
   const setBend = useLabStore((s) => s.setBend);
   const scope = useLabStore((s) => s.bendScope);
   const setScope = useLabStore((s) => s.setBendScope);
-  const section = useLabStore(
-    (s) => s.song.sections.find((x) => x.id === s.song.activeId)!.name,
-  );
+  const section = useOpenName('chords');
   const plot = useRef<HTMLDivElement>(null);
   const head = useRef<HTMLDivElement>(null);
   const held = useRef(-1);
@@ -223,7 +222,7 @@ export function BendView() {
             type="button"
             className="key"
             aria-pressed={scope === 'song'}
-            title="Use this bend in every section"
+            title="Use this bend in every chord pattern"
             onClick={() => setScope('song')}
           >
             Whole song
@@ -232,7 +231,7 @@ export function BendView() {
             type="button"
             className="key"
             aria-pressed={scope === 'section'}
-            title={`Change the bend in ${section} and leave the other sections as they are`}
+            title={`Change the bend in ${section} and leave the other patterns as they are`}
             onClick={() => setScope('section')}
           >
             Only {section}

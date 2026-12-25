@@ -1,12 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { MAX_SECTIONS } from '../engine/song';
 import { clearHistory, undo, useHistory } from './history';
-import { makeVariation, renameSection, setLane } from './songActions';
+import { addPattern, duplicatePattern, setLane } from './songActions';
 import { extractSerializableState, useLabStore } from './useLabStore';
 
 const lab = () => useLabStore.getState();
 const laneKeys = () =>
-  lab().song.blocks.flatMap((b) => Object.keys(b.automation));
+  Object.keys(lab().song.automation);
 
 beforeEach(() => {
   lab().loadPreset('late-night-walk');
@@ -14,30 +13,17 @@ beforeEach(() => {
   clearHistory();
 });
 
-describe('variations', () => {
-  it('never deletes a section to make room for another', () => {
-    while (lab().song.sections.length < MAX_SECTIONS) makeVariation();
-    const { song } = lab();
-    // Every variation replaced the same block, so most sections have none.
-    expect(new Set(song.blocks.map((b) => b.sectionId)).size).toBeLessThan(MAX_SECTIONS);
-    clearHistory();
-    makeVariation();
-    expect(lab().song).toBe(song);
-    expect(useHistory.getState().canUndo).toBe(false);
-  });
-  it('gives each variation a name no other section has', () => {
-    renameSection(lab().song.sections[0].id, 'Verse 2');
-    for (let i = 0; i < 6; i++) makeVariation();
-    const names = lab().song.sections.map((s) => s.name);
-    expect(new Set(names).size).toBe(names.length);
-  });
+it('gives every pattern a name of its own', () => {
+  for (let i = 0; i < 4; i++) duplicatePattern(lab().song.active.chords);
+  addPattern('drums', 'Verse chords');
+  const names = lab().song.patterns.map((p) => p.name);
+  expect(new Set(names).size).toBe(names.length);
 });
 
 describe('effect lanes', () => {
   const addAutomated = () => {
     lab().addFx('chords', 'tape');
     const { id } = lab().fxRack.chords[lab().fxRack.chords.length - 1];
-    // One point in the first block and one in a later block.
     setLane(`fx:chords:mix:${id}`, [
       { beat: 0, value: 0.5 },
       { beat: 40, value: 0.2 },
@@ -47,13 +33,13 @@ describe('effect lanes', () => {
   it('removes an effect with its lanes in one step and never reuses its id', () => {
     const id = addAutomated();
     setLane('vol:chords', [{ beat: 0, value: 1 }]);
-    expect(laneKeys()).toHaveLength(3);
+    expect(laneKeys()).toHaveLength(2);
     clearHistory();
     lab().removeFx('chords', id);
     expect(laneKeys()).toEqual(['vol:chords']);
     undo();
     expect(useHistory.getState().canUndo).toBe(false);
-    expect(laneKeys()).toHaveLength(3);
+    expect(laneKeys()).toHaveLength(2);
     expect(lab().fxRack.chords[0].id).toBe(id);
     lab().removeFx('chords', id);
     lab().addFx('chords', 'tape');
@@ -104,31 +90,36 @@ it('ignores notes played during the count-in', () => {
 describe('bend scope', () => {
   const lab = () => useLabStore.getState();
   const depths = () =>
-    lab().song.sections.map(({ content }) => (content ?? lab()).bend.depth);
+    lab()
+      .song.patterns.filter((p) => p.track === 'chords')
+      .map(({ content }) => (content ?? lab()).bend!.depth);
   beforeEach(() => {
     lab().loadPreset('late-night-walk');
     clearHistory();
   });
 
-  it('reaches every section by default, and a drag is still one undo step', () => {
+  it('reaches every chord pattern by default, and a drag is still one undo step', () => {
     for (const depth of [2, 3, 4]) lab().setBend({ enabled: true, depth });
     expect(depths()).toEqual([4, 4, 4, 4]);
-    expect(lab().song.sections[0].content?.bend.enabled).toBe(true);
+    expect(
+      lab().song.patterns.find((p) => p.track === 'chords' && p.content)?.content
+        ?.bend?.enabled,
+    ).toBe(true);
     undo();
     expect(depths()).toEqual([1, 1, 1, 1]);
     expect(useHistory.getState().canUndo).toBe(false);
   });
 
-  it('can stay in one section and does not overwrite it after reloading', () => {
+  it('can stay in one pattern and does not overwrite it after reloading', () => {
     lab().setBendScope('section');
     lab().setBend({ depth: 5 });
-    expect(depths()).toEqual([1, 5, 1, 1]);
+    expect(depths()).toEqual([5, 1, 1, 1]);
     lab().hydrateFromSerialized(extractSerializableState(lab()));
     expect(lab().bendScope).toBe('section');
     lab().setBendScope('song');
     expect(depths()).toEqual([5, 5, 5, 5]);
     undo();
-    expect(depths()).toEqual([1, 5, 1, 1]);
+    expect(depths()).toEqual([5, 1, 1, 1]);
     expect(lab().bendScope).toBe('section');
   });
 });

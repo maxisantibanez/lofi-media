@@ -434,9 +434,6 @@
   .bank:has(.pad:nth-child(5)) .pad > div button {
     width: 24px;
   }
-  .console {
-    gap: 14px;
-  }
 }
 /* The same pad is anywhere from 105 to 290 px wide, whatever the viewport says. */
 .pad {

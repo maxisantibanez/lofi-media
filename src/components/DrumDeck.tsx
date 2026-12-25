@@ -20,7 +20,7 @@ const LEVELS: Record<string, { name: string; next: string }> = {
 
 const drumCursor = () => {
   const { drums, playhead } = useLabStore.getState();
-  return drums.enabled && playhead.drum >= 0
+  return playhead.drum >= 0
     ? playhead.drum % drums.pattern.KICK.length
     : -1;
 };
@@ -119,14 +119,6 @@ export function DrumDeck({ children }: PropsWithChildren) {
       <section className="panel editor module drum-controls">
         <div className="rail">
           <h2>Rhythm</h2>
-          <button
-            type="button"
-            className="key"
-            aria-pressed={drums.enabled}
-            onClick={() => setDrums({ enabled: !drums.enabled })}
-          >
-            Drums {drums.enabled ? 'on' : 'off'}
-          </button>
         </div>
         <div className="phrase-controls">
           <div className="fields">

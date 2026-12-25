@@ -2,7 +2,7 @@ import React, { useMemo } from 'react';
 import { InstrumentSelect } from './Library';
 import { audioEngine } from '../engine/audioEngine';
 import { resolveProgression } from '../engine/voiceLeading';
-import { BASS_STYLES, COMP_PATTERNS } from '../types/music';
+import { COMP_PATTERNS } from '../types/music';
 import { MAX_SLOTS, MIN_SLOTS, useLabStore } from '../store/useLabStore';
 
 const ROOTS = [
@@ -88,8 +88,6 @@ export const ChordEditor: React.FC = () => {
     [slot?.symbol],
   );
   const vl = useLabStore((s) => s.voiceLeading);
-  const bassStyle = useLabStore((s) => s.bassStyle);
-  const setBassStyle = useLabStore((s) => s.setBassStyle);
   const chord = useMemo(
     () => resolveProgression(slots, vl)[safeIndex],
     [slots, vl, safeIndex],
@@ -170,18 +168,6 @@ export const ChordEditor: React.FC = () => {
         >
           Edit synth
         </button>
-        <label className="bass-line" title="Bass line played under every chord of this section">
-          <span>Bass line</span>
-          <select
-            className="well"
-            value={bassStyle}
-            onChange={(e) => setBassStyle(e.target.value as typeof bassStyle)}
-          >
-            {BASS_STYLES.map((style) => (
-              <option key={style}>{style}</option>
-            ))}
-          </select>
-        </label>
       </div>
       <div className="symbol well">
         <label>

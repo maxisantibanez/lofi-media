@@ -112,37 +112,49 @@ vi.mock('tone', () => {
 
 import * as Tone from 'tone';
 import { useLabStore } from '../store/useLabStore';
-import { makeVariation, removeBlock, toggleBlockTrack } from '../store/songActions';
-import type { SongBlock } from '../types/music';
+import { deleteClips, makeUnique, toggleClipMute } from '../store/songActions';
+import type { Clip } from '../types/music';
 import { getSynthPreset } from '../data/synthPresets';
 import { audioEngine } from './audioEngine';
 import * as bends from './bend';
 import { DustyKit } from './dustyKit';
-import { patterns } from './drumEngine';
 import { FxChainEngine } from './fx/fxChainEngine';
 import * as strings from './pluckedString';
 import { ModularPolySynth } from './synthEngine';
 
 const set = useLabStore.setState;
 const get = useLabStore.getState;
-const block = (id: string, extra: Partial<SongBlock> = {}): SongBlock => ({
-  id,
-  sectionId: 'section-1',
-  muted: [],
-  fill: false,
-  automation: {},
-  ...extra,
-});
-/** Song blocks of one bar each, all playing the same single-chord section. */
-const oneBarSong = (...blocks: SongBlock[]) =>
-  set((s) => ({
-    playMode: 'song',
-    slots: [{ ...s.slots[0], beats: 4 }],
-    song: { activeId: 'section-1', sections: [{ id: 'section-1', name: 'A' }], blocks },
-    selectedBlockId: blocks[0].id,
-    cursorBeat: 0,
-    loop: { enabled: true, start: 0, end: 0 },
-  }));
+interface Bar {
+  readonly id: string;
+  readonly drums?: string;
+}
+/** A song of bars that all play the same single chord. Clips are named track-bar. */
+const oneBarSong = (...bars: Bar[]) =>
+  set((s) => {
+    const { active } = s.song;
+    return {
+      playMode: 'song',
+      slots: [{ ...s.slots[0], beats: 4 }],
+      song: {
+        ...s.song,
+        automation: {},
+        clips: bars.flatMap(({ id, drums }, i): Clip[] => [
+          { id: `chords-${id}`, patternId: active.chords, start: i * 4, length: 4 },
+          { id: `bass-${id}`, patternId: active.bass, start: i * 4, length: 4 },
+          ...(drums
+            ? [{ id: `drums-${id}`, patternId: drums, start: i * 4, length: 4 }]
+            : []),
+        ]),
+      },
+      cursorBeat: 0,
+      loop: { enabled: true, start: 0, end: 0 },
+    };
+  });
+const block = (id: string, drums?: string): Bar => ({ id, drums });
+const barClips = (id: string) =>
+  get().song.clips.filter((c) => c.id.endsWith(`-${id}`)).map((c) => c.id);
+const automate = (automation: Record<string, { beat: number; value: number }[]>) =>
+  set((s) => ({ song: { ...s.song, automation } }));
 const step = (count = 1) => {
   for (let i = 0; i < count; i++) audio.tick(audio.clock.currentTime);
 };
@@ -176,7 +188,7 @@ describe('transport', () => {
     set({ loop: { enabled: true, start: 4, end: 8 }, cursorBeat: 4 });
     await audioEngine.start();
     step(14);
-    removeBlock('b');
+    deleteClips(barClips('b'));
     step(5);
     expect(heard.slice(14)).toEqual([14, 15, 0, 1, 2]);
   });
@@ -205,43 +217,23 @@ describe('transport', () => {
     expect(audio.transportStop).toHaveBeenCalled();
   });
 
-  it('A3 loads the kit when Song brings in drums the section lacks', async () => {
-    const { drums } = get();
+  it('A3 loads the kit when Song brings in drums the patterns lack', async () => {
     const hit = vi.spyOn(DustyKit.prototype, 'hit');
-    oneBarSong(block('a', { sectionId: 'with-drums' }));
-    set((s) => ({
-      playMode: 'section',
-      drums: { ...drums, enabled: false },
-      song: {
-        ...s.song,
-        sections: [
-          ...s.song.sections,
-          {
-            id: 'with-drums',
-            name: 'B',
-            content: {
-              slots: s.slots,
-              customChordNotes: null,
-              melody: s.melody,
-              drums: { ...drums, enabled: true, pattern: patterns['Open Hook'] },
-              bassStyle: s.bassStyle,
-              bend: s.bend,
-            },
-          },
-        ],
-      },
-    }));
+    const beat = get().song.active.drums;
+    oneBarSong(block('a', beat));
+    set({ playMode: 'section' });
     // The arrangement was known before playback, so no later edit loads the kit.
     await audioEngine.start();
     const engine = audioEngine as unknown as { kit?: DustyKit };
     engine.kit = undefined;
     step(2);
+    hit.mockClear();
     set({ playMode: 'song' });
     step(16);
     expect(hit).toHaveBeenCalled();
   });
 
-  it('A4 ends held notes when their block goes or mutes, and only then', async () => {
+  it('A4 ends held notes when their clip goes or mutes, and only then', async () => {
     oneBarSong(block('a'), block('b'));
     await audioEngine.start();
     step(2);
@@ -252,15 +244,15 @@ describe('transport', () => {
       humanize: { ...s.humanize, swing: 0.3 },
       masterMix: { ...s.masterMix, volume: 0.5 },
     }));
-    toggleBlockTrack('b', 'chords');
-    makeVariation();
+    toggleClipMute(['chords-b']);
+    makeUnique('chords-a');
     expect(audioEngine.getSynthVoiceCount('chords')).toBeGreaterThan(0);
 
-    toggleBlockTrack('a', 'chords');
+    toggleClipMute(['chords-a']);
     expect(audioEngine.getSynthVoiceCount('chords')).toBe(0);
     expect(audioEngine.getSynthVoiceCount('bass')).toBeGreaterThan(0);
 
-    removeBlock('a');
+    deleteClips(['bass-a']);
     expect(audioEngine.getSynthVoiceCount('bass')).toBe(0);
   });
 
@@ -268,7 +260,8 @@ describe('transport', () => {
     get().addFx('chords', 'tape');
     const { id } = get().fxRack.chords[0];
     const key = `fx:chords:wow:${id}`;
-    oneBarSong(block('a', { automation: { [key]: [{ beat: 0, value: 0.5 }] } }));
+    oneBarSong(block('a'));
+    automate({ [key]: [{ beat: 0, value: 0.5 }] });
     await audioEngine.start();
     step(1);
     const { automated } = audioEngine as unknown as { automated: Map<string, number> };
@@ -283,7 +276,10 @@ describe('transport', () => {
       { beat: 0, value: 0 },
       { beat: 3.75, value: 1 },
     ];
-    oneBarSong(block('a'), block('b', { automation: { 'bend:depth': lane } }));
+    oneBarSong(block('a'), block('b'));
+    automate({
+      'bend:depth': lane.map((p) => ({ ...p, beat: p.beat + 4 })),
+    });
     set({ bend: { ...bends.defaultBend, enabled: true, depth: 3 }, cursorBeat: 4 });
     await audioEngine.start();
     step(1);
@@ -329,9 +325,21 @@ describe('transport', () => {
     synth.dispose();
   });
 
-  it('M5 clicks on the bars of the song, and on those of the section alone', async () => {
+  it('M5 clicks on the bars of the song, and on those of the patterns alone', async () => {
     oneBarSong(block('a'), block('b'));
-    set((s) => ({ slots: [{ ...s.slots[0], beats: 3 }], metronome: true }));
+    const rest = '0'.repeat(16);
+    // Three beats of chords, and beats of one bar: the longest pattern sets the loop.
+    set((s) => ({
+      slots: [{ ...s.slots[0], beats: 3 }],
+      // Silent, because the rim shares the mocked synth of the click.
+      drums: {
+        ...s.drums,
+        pattern: { KICK: rest, SNARE: rest, RIM: rest, CH: rest, OH: rest },
+        fillEvery: 0,
+        variation: 0,
+      },
+      metronome: true,
+    }));
     await audioEngine.start();
     step(24);
     expect(audio.clicks).toEqual(['C6', 'G5', 'G5', 'G5', 'C6', 'G5']);
@@ -339,7 +347,7 @@ describe('transport', () => {
     audio.clicks.length = 0;
     set({ playMode: 'section' });
     step(24);
-    expect(audio.clicks).toEqual(['C6', 'G5', 'G5', 'C6', 'G5', 'G5']);
+    expect(audio.clicks).toEqual(['C6', 'G5', 'G5', 'G5', 'C6', 'G5']);
   });
 
   it('counts in before the music and reports it', async () => {

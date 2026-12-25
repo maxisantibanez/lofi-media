@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearHistory, redo, undo, useHistory } from './history';
-import { removeSection } from './songActions';
 import { useLabStore } from './useLabStore';
 
 const lab = () => useLabStore.getState();
@@ -101,15 +100,16 @@ describe('undo history', () => {
 
   it('does not record changes that change nothing', () => {
     lab().setMix('chords', { volume: lab().mix.chords.volume });
-    removeSection(lab().song.activeId);
+    lab().setBpm(lab().bpm);
     expect(useHistory.getState().canUndo).toBe(false);
   });
 
   it('keeps the cursor and the loop inside the restored song', () => {
-    const { blocks } = lab().song;
-    useLabStore.setState((s) => ({ song: { ...s.song, blocks: blocks.slice(0, 1) } }));
+    const { clips } = lab().song;
+    const start = clips.filter((c) => c.start === 0);
+    useLabStore.setState((s) => ({ song: { ...s.song, clips: start } }));
     clearHistory();
-    useLabStore.setState((s) => ({ song: { ...s.song, blocks } }));
+    useLabStore.setState((s) => ({ song: { ...s.song, clips } }));
     const total = lab().slots.reduce((sum, s) => sum + s.beats, 0);
     useLabStore.setState({
       cursorBeat: total * 3,

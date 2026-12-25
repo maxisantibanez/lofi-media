@@ -9,6 +9,8 @@ import {
 import { Note } from 'tonal';
 import { audioEngine } from '../engine/audioEngine';
 import { chordNotes, melodyNotes } from '../engine/roll';
+import { chordBeats, findPattern } from '../engine/song';
+import { setPatternBeats } from '../store/songActions';
 import { resolveProgression } from '../engine/voiceLeading';
 import { useLabStore } from '../store/useLabStore';
 import type { PianoRollNote } from '../types/music';
@@ -31,14 +33,19 @@ export function PianoRoll({
   track,
   children,
 }: {
-  track: 'chords' | 'melody';
+  track: 'chords' | 'bass' | 'melody';
   children: ReactNode;
 }) {
   const slots = useLabStore((s) => s.slots);
   const vl = useLabStore((s) => s.voiceLeading);
   const key = useLabStore((s) => s.key);
   const melody = useLabStore((s) => s.melody);
-  const override = useLabStore((s) => s.customChordNotes);
+  const drawnChords = useLabStore((s) => s.customChordNotes);
+  const drawnBass = useLabStore((s) => s.bassNotes);
+  const loop = useLabStore(
+    (s) => findPattern(s.song, s.song.active[track]).beats,
+  );
+  const patternId = useLabStore((s) => s.song.active[track]);
   const bassStyle = useLabStore((s) => s.bassStyle);
   const snap = useLabStore((s) => s.snap);
   const selected = useLabStore((s) => s.selectedSlotId);
@@ -54,19 +61,44 @@ export function PianoRoll({
   const lastPoint = useRef({ x: 0, y: 0 });
   const duration = useRef(0.5);
   const pane = useRef<HTMLDivElement>(null);
-  const line = useRef<HTMLDivElement>(null);
-  const chords = useMemo(() => resolveProgression(slots, vl), [slots, vl]);
-  const harmony = useMemo(
-    () => override ?? chordNotes(chords, bassStyle),
-    [override, chords, bassStyle],
-  );
-  const isLead = track === 'melody';
+  const head = useRef<HTMLDivElement>(null);
+  const override = track === 'chords' ? drawnChords : track === 'bass' ? drawnBass : melody.notes;
+  const progression = useMemo(() => resolveProgression(slots, vl), [slots, vl]);
+  const cycle = chordBeats(slots);
+  // Drawn bass and melody have a length of their own; the chords repeat behind them.
+  const length = (track !== 'chords' && override && loop) || cycle;
+  const chords = useMemo(() => {
+    const out = [];
+    for (let base = 0; base < length; base += cycle)
+      for (const c of progression)
+        if (base + c.startBeat < length)
+          out.push({
+            ...c,
+            startBeat: base + c.startBeat,
+            durationBeats: Math.min(c.durationBeats, length - base - c.startBeat),
+          });
+    return out;
+  }, [progression, cycle, length]);
+  const line = useMemo(() => {
+    const all = chordNotes(progression, bassStyle);
+    return {
+      chords: drawnChords ?? all.filter((n) => n.voice !== 'bass'),
+      bass: drawnBass ?? all.filter((n) => n.voice === 'bass'),
+    };
+  }, [progression, bassStyle, drawnChords, drawnBass]);
   const notes = useMemo(
-    () => (isLead ? melodyNotes(chords, key, melody) : harmony),
-    [isLead, chords, key, melody, harmony],
+    () => (track === 'melody' ? melodyNotes(progression, key, melody) : line[track]),
+    [track, progression, key, melody, line],
   );
-  const last = chords[chords.length - 1];
-  const length = last.startBeat + last.durationBeats;
+  const harmony = useMemo(() => {
+    if (track === 'chords') return line.bass.filter((n) => n.startBeat < length);
+    const out = [];
+    for (let base = 0; base < length; base += cycle)
+      for (const n of line.chords)
+        if (base + n.startBeat < length)
+          out.push({ ...n, id: `${base}:${n.id}`, startBeat: base + n.startBeat });
+    return out;
+  }, [track, line, cycle, length]);
   const visible = draft
     ? [...notes.filter((n) => n.id !== draft.id), draft]
     : notes;
@@ -88,17 +120,18 @@ export function PianoRoll({
     if (!scaleSnap || inScale(m)) return m;
     return [m + 1, m - 1].find((v) => v >= low && v <= top && inScale(v)) ?? m;
   };
-  const audition = (midi: number, voice?: PianoRollNote['voice']) =>
+  const centre = { chords: 60, bass: 42, melody: 72 }[track];
+  const audition = (midi: number) =>
     void audioEngine.auditionNote(
-      isLead ? 'melody' : (voice ?? (midi < 48 ? 'bass' : 'chords')),
+      track,
       midi,
     );
 
   useEffect(() => {
     const el = pane.current!;
     el.scrollTop =
-      (top - (isLead ? 72 : 60)) * ROW - (el.clientHeight - RULER) / 2;
-  }, [isLead, top]);
+      (top - centre) * ROW - (el.clientHeight - RULER) / 2;
+  }, [centre, top]);
   useEffect(() => {
     const c = chords.find((c) => c.slotId === selected);
     if (c && pane.current) pane.current.scrollLeft = c.startBeat * BEAT;
@@ -108,15 +141,15 @@ export function PianoRoll({
     let frame = 0;
     let previous = -1;
     const draw = () => {
-      const beat = audioEngine.getRollBeat();
-      line.current!.style.visibility = beat === null ? 'hidden' : '';
+      const beat = audioEngine.getRollBeat(track);
+      head.current!.style.visibility = beat === null ? 'hidden' : '';
       if (beat === null) {
         previous = -1;
         frame = requestAnimationFrame(draw);
         return;
       }
       const x = beat * BEAT;
-      line.current!.style.transform = `translateX(${x}px)`;
+      head.current!.style.transform = `translateX(${x}px)`;
       const el = pane.current!;
       const right = el.scrollLeft + el.clientWidth - KEYS;
       if (
@@ -130,11 +163,11 @@ export function PianoRoll({
     };
     draw();
     return () => cancelAnimationFrame(frame);
-  }, [playing, pan]);
+  }, [playing, pan, track]);
 
   function commit(note: PianoRollNote, remove = false) {
     const state = useLabStore.getState();
-    const live = isLead ? state.melody.notes : state.customChordNotes;
+    const live = { chords: state.customChordNotes, bass: state.bassNotes, melody: state.melody.notes }[track];
     const next = (live ?? notes).filter((n) => n.id !== note.id);
     if (!remove) next.push(note);
     setRoll(track, next);
@@ -173,9 +206,7 @@ export function PianoRoll({
         length - startBeat,
         Math.max(snap, quantize(duration.current)),
       ),
-      ...(!isLead
-        ? { voice: midi < 48 ? ('bass' as const) : ('chords' as const) }
-        : {}),
+      ...(track === 'melody' ? {} : { voice: track }),
     };
     const resize =
       existing && x > (note.startBeat + note.durationBeats) * BEAT - 8;
@@ -190,7 +221,7 @@ export function PianoRoll({
     };
     setFocus(note.id);
     setDraft(note);
-    audition(note.midi, note.voice);
+    audition(note.midi);
   }
   function move(e: PointerEvent<SVGSVGElement>) {
     const handle = drag.current;
@@ -215,7 +246,7 @@ export function PianoRoll({
         length - note.durationBeats,
       );
       next.midi = pitch(note.midi + Math.round((y - e.clientY) / ROW));
-      if (next.midi !== draft?.midi) audition(next.midi, next.voice);
+      if (next.midi !== draft?.midi) audition(next.midi);
     }
     setDraft(next);
   }
@@ -239,10 +270,32 @@ export function PianoRoll({
     <section className="roll panel" aria-label={`${track} piano roll`}>
       <div className="rail">
         {children}
-        {!isLead && override && (
-          <button className="key" onClick={() => setRoll('chords', null)}>
-            Sync from pads
+        {override && (
+          <button
+            className="key"
+            onClick={() => setRoll(track, null)}
+            title="Discard the drawn notes"
+          >
+            {track === 'chords' ? 'Back to the pads' : 'Follow the chords'}
           </button>
+        )}
+        {override && track !== 'chords' && (
+          <label>
+            Length{' '}
+            <select
+              aria-label="Pattern length"
+              value={length}
+              onChange={(e) => setPatternBeats(patternId, Number(e.target.value))}
+            >
+              {[...new Set([4, 8, 16, 32, 64, length])]
+                .sort((a, b) => a - b)
+                .map((beats) => (
+                  <option key={beats} value={beats}>
+                    {beats / 4} bar{beats === 4 ? '' : 's'}
+                  </option>
+                ))}
+            </select>
+          </label>
         )}
         <label>
           Snap{' '}
@@ -267,15 +320,13 @@ export function PianoRoll({
         >
           Scale snap
         </button>
-        {isLead && (
-          <button
-            className="key"
-            aria-pressed={ghost}
-            onClick={() => setGhost(!ghost)}
-          >
-            Ghost {ghost ? 'on' : 'off'}
-          </button>
-        )}
+        <button
+          className="key"
+          aria-pressed={ghost}
+          onClick={() => setGhost(!ghost)}
+        >
+          Ghost {ghost ? 'on' : 'off'}
+        </button>
         <button className="key" aria-pressed={pan} onClick={() => setPan(!pan)}>
           Pan
         </button>
@@ -390,8 +441,7 @@ export function PianoRoll({
               </pattern>
             </defs>
             <rect width="100%" height="100%" fill="url(#beat-lines)" />
-            {isLead &&
-              ghost &&
+            {ghost &&
               harmony.map((n) => (
                 <rect
                   className="ghost"
@@ -436,7 +486,7 @@ export function PianoRoll({
           <div
             className="roll-head"
             style={{ left: KEYS, top: RULER }}
-            ref={line}
+            ref={head}
             hidden={!playing}
           />
         </div>

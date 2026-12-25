@@ -35,10 +35,20 @@ import {
 } from '../engine/bend';
 import { containsBeat, melodyNotes } from '../engine/roll';
 import {
-  MAX_BLOCKS,
-  MAX_SECTIONS,
   arrangeSong,
-  singleSong,
+  fromSections,
+  singleSection,
+  type Block,
+  type Section,
+  type SectionContent,
+  type SectionSong,
+} from '../engine/arranger';
+import {
+  MAX_CLIPS,
+  MAX_PATTERNS,
+  MAX_SONG_BEATS,
+  TRACK_KEYS,
+  chordBeats,
 } from '../engine/song';
 import {
   generateProgression,
@@ -63,6 +73,10 @@ import {
   type BassStyle,
   type Bend,
   type ChordSlot,
+  type Clip,
+  type LiveContent,
+  type Marker,
+  type Pattern,
   type PianoRollNote,
   type Drums,
   type FxParams,
@@ -72,11 +86,8 @@ import {
   type MelodyInstrumentId,
   type Mixer,
   type Preset,
-  type SectionContent,
   type SerializedLabState,
   type Song,
-  type SongBlock,
-  type SongSection,
   type Track,
 } from '../types/music';
 import {
@@ -99,14 +110,14 @@ const MAX_LINK_JSON = 131072;
 
 export const STUDIO_CHANNELS = [...FX_BUS_IDS, 'mix'] as const;
 export type StudioChannel = (typeof STUDIO_CHANNELS)[number];
-export type ChannelSubView = 'main' | 'synth' | 'bend' | 'fx';
+export type ChannelSubView = 'main' | 'roll' | 'synth' | 'bend' | 'feel' | 'fx';
 export type PlayMode = 'section' | 'song';
 export const CHANNEL_VIEWS: Record<StudioChannel, readonly ChannelSubView[]> = {
-  chords: ['main', 'bend', 'synth', 'fx'],
-  bass: ['synth', 'fx'],
+  chords: ['main', 'roll', 'bend', 'synth', 'fx'],
+  bass: ['main', 'synth', 'fx'],
   melody: ['main', 'synth', 'fx'],
   drums: ['main', 'fx'],
-  master: ['fx'],
+  master: ['feel', 'fx'],
   mix: [],
 };
 
@@ -119,7 +130,7 @@ export interface LiveNoteInfo {
 export interface LabState extends SerializedLabState {
   snap: 1 | 0.5 | 0.25;
   playMode: PlayMode;
-  selectedBlockId: string;
+  selectedClipIds: readonly string[];
   /** Song position where playback starts, in beats. */
   cursorBeat: number;
   loop: { enabled: boolean; start: number; end: number };
@@ -134,7 +145,7 @@ export interface LabState extends SerializedLabState {
   setBassStyle: (style: BassStyle) => void;
   setDrumKit: (id: string) => void;
   generate: (settings: GeneratorSettings) => void;
-  setRoll: (track: 'chords' | 'melody', notes: PianoRollNote[] | null) => void;
+  setRoll: (track: 'chords' | 'bass' | 'melody', notes: PianoRollNote[] | null) => void;
   setMelody: (patch: Partial<Melody>) => void;
   reroll: () => void;
   setDrums: (patch: Partial<Drums>) => void;
@@ -198,8 +209,17 @@ export interface LabState extends SerializedLabState {
   setFollowBank: (follow: boolean) => void;
   duplicateProgression: () => void;
   duplicatePad: (slotId: string) => void;
-  /** `beat` counts from the start of the edited section, `song` from the start of the song. */
-  playhead: { drum: number; melody: number; beat?: number; song?: number };
+  /**
+   * `song` counts from the start of the song. `beats` counts inside the open pattern of each
+   * track and is missing while another one plays; `beat` is the one of the melody.
+   */
+  playhead: {
+    drum: number;
+    melody: number;
+    beat?: number;
+    song?: number;
+    beats?: Partial<Record<Track, number>>;
+  };
   sampleNames: Partial<Record<(typeof channels)[number], string>>;
   readonly selectedSlotId: string;
   readonly activeSlotIndex: number;
@@ -438,7 +458,7 @@ const PRESET_COMPS = ['charleston', 'hold', 'syncopated', 'push'] as const;
 
 function presetToInitialState(preset: Preset): SerializedLabState {
   const fx: FxParams = { ...DEFAULT_FX, ...(preset.fx ?? {}) };
-  const verse: SectionContent = {
+  const verse: LiveContent = {
     melody: { ...defaultMelody, enabled: true, style: 'sparse' },
     customChordNotes: null,
     drums: {
@@ -454,9 +474,10 @@ function presetToInitialState(preset: Preset): SerializedLabState {
       compPattern: PRESET_COMPS[i % PRESET_COMPS.length],
     })),
   };
+  const { live, song } = arrangeSong(verse, preset.groove?.chorus);
   return {
-    ...verse,
-    song: arrangeSong(verse, preset.groove?.chorus),
+    ...live,
+    song,
     mix: cloneMix(defaultMix),
     drumKit: preset.drumKit ?? DEFAULT_KIT,
     masterMix: { ...defaultMasterMix },
@@ -505,6 +526,7 @@ export function extractSerializableState(
   return {
     melody: state.melody,
     customChordNotes: state.customChordNotes ?? null,
+    bassNotes: state.bassNotes ?? null,
     drums: state.drums,
     mix: cloneMix(state.mix),
     drumKit: state.drumKit,
@@ -589,17 +611,11 @@ function dropStaleLanes(song: Song, rack: FxRackState): Song {
     const { bus, id } = parseFxKey(key);
     return rack[bus].some((inst) => inst.id === id);
   };
-  if (song.blocks.every((b) => Object.keys(b.automation).every(live)))
-    return song;
-  return {
-    ...song,
-    blocks: song.blocks.map((b) => ({
-      ...b,
-      automation: Object.fromEntries(
-        Object.entries(b.automation).filter(([key]) => live(key)),
-      ),
-    })),
-  };
+  const entries = Object.entries(song.automation);
+  const kept = entries.filter(([key]) => live(key));
+  return kept.length === entries.length
+    ? song
+    : { ...song, automation: Object.fromEntries(kept) };
 }
 
 function readFxRack(raw: unknown, fx: FxParams): FxRackState | null {
@@ -722,7 +738,7 @@ function readBend(raw: unknown): Bend | null {
 const validId = (id: unknown): id is string =>
   typeof id === 'string' && !!id && id.length <= 64;
 
-function readAutomation(raw: unknown): SongBlock['automation'] | null {
+function readAutomation(raw: unknown): Song['automation'] | null {
   if (!isRecord(raw)) return null;
   const entries = Object.entries(raw);
   if (entries.length > 512) return null;
@@ -732,7 +748,7 @@ function readAutomation(raw: unknown): SongBlock['automation'] | null {
       !AUTOMATION_KEY.test(key) ||
       !Array.isArray(points) ||
       !points.length ||
-      points.length > 512
+      points.length > 32768
     )
       return null;
     let last = -1;
@@ -741,7 +757,7 @@ function readAutomation(raw: unknown): SongBlock['automation'] | null {
         !isRecord(p) ||
         typeof p.beat !== 'number' ||
         typeof p.value !== 'number' ||
-        !(p.beat > last && p.beat >= 0 && p.beat < 256) ||
+        !(p.beat > last && p.beat >= 0 && p.beat < MAX_SONG_BEATS * 4) ||
         !(p.value >= 0 && p.value <= 1)
       )
         return null;
@@ -752,19 +768,20 @@ function readAutomation(raw: unknown): SongBlock['automation'] | null {
   return lanes;
 }
 
-function readSong(raw: unknown): Song | null {
-  if (raw === undefined) return singleSong();
+/** Reads the rows of sections that songs were made of before they had clips. */
+function readSections(raw: unknown): SectionSong | null {
+  if (raw === undefined) return singleSection;
   if (
     !isRecord(raw) ||
     !validId(raw.activeId) ||
     !Array.isArray(raw.sections) ||
     !Array.isArray(raw.blocks) ||
-    raw.sections.length > MAX_SECTIONS ||
+    raw.sections.length > 16 ||
     !raw.blocks.length ||
-    raw.blocks.length > MAX_BLOCKS
+    raw.blocks.length > 64
   )
     return null;
-  const sections: SongSection[] = [];
+  const sections: Section[] = [];
   for (const s of raw.sections) {
     if (!isRecord(s) || !validId(s.id) || typeof s.name !== 'string')
       return null;
@@ -779,7 +796,7 @@ function readSong(raw: unknown): Song | null {
     });
   }
   if (!sections.some((s) => s.id === raw.activeId)) return null;
-  const blocks: SongBlock[] = [];
+  const blocks: Block[] = [];
   for (const b of raw.blocks) {
     if (
       !isRecord(b) ||
@@ -804,6 +821,110 @@ function readSong(raw: unknown): Song | null {
     });
   }
   return { activeId: raw.activeId, sections, blocks };
+}
+
+/** Beats on the sixteenth grid that the timeline is compiled on. */
+const onGrid = (n: unknown, min: number, max: number): n is number =>
+  typeof n === 'number' && Number.isInteger(n * 4) && n >= min && n <= max;
+
+function readPattern(raw: unknown, active: unknown): Pattern | null {
+  if (
+    !isRecord(raw) ||
+    !validId(raw.id) ||
+    typeof raw.name !== 'string' ||
+    !tracks.includes(raw.track as Track) ||
+    (raw.beats !== undefined && !onGrid(raw.beats, 0.25, 256))
+  )
+    return null;
+  const track = raw.track as Track;
+  const open = isRecord(active) && active[track] === raw.id;
+  // Only the open pattern of a track may, and must, take its content from the live state.
+  if (open === isRecord(raw.content)) return null;
+  let content: Partial<LiveContent> | undefined;
+  if (isRecord(raw.content)) {
+    const all = readContent({ slots: PLACEHOLDER_SLOTS, ...raw.content });
+    if (!all || (track === 'chords' && !raw.content.slots)) return null;
+    content = Object.fromEntries(TRACK_KEYS[track].map((key) => [key, all[key]]));
+  }
+  return {
+    id: raw.id,
+    track,
+    name: raw.name.trim().slice(0, 32) || 'Pattern',
+    ...(raw.beats !== undefined ? { beats: raw.beats as number } : {}),
+    ...(content ? { content } : {}),
+  };
+}
+const PLACEHOLDER_SLOTS = [
+  { id: 'slot-1', symbol: 'C', beats: 4, octaveOffset: 0, muted: false },
+];
+
+function readSong(raw: Record<string, unknown>): Song | null {
+  if (
+    !Array.isArray(raw.patterns) ||
+    !Array.isArray(raw.clips) ||
+    !Array.isArray(raw.markers) ||
+    raw.patterns.length > MAX_PATTERNS ||
+    raw.clips.length > MAX_CLIPS ||
+    raw.markers.length > 256
+  )
+    return null;
+  const patterns: Pattern[] = [];
+  for (const item of raw.patterns) {
+    const pattern = readPattern(item, raw.active);
+    if (!pattern || patterns.some((p) => p.id === pattern.id)) return null;
+    patterns.push(pattern);
+  }
+  const active = {} as Record<Track, string>;
+  for (const track of tracks) {
+    const open = patterns.filter((p) => p.track === track && !p.content);
+    if (open.length !== 1) return null;
+    active[track] = open[0].id;
+  }
+  const clips: Clip[] = [];
+  const ends = {} as Record<Track, number>;
+  for (const c of raw.clips) {
+    const pattern =
+      isRecord(c) && patterns.find((p) => p.id === c.patternId);
+    if (
+      !isRecord(c) ||
+      !pattern ||
+      !validId(c.id) ||
+      clips.some((other) => other.id === c.id) ||
+      !onGrid(c.start, 0, MAX_SONG_BEATS) ||
+      !onGrid(c.length, 0.25, MAX_SONG_BEATS) ||
+      (c.offset !== undefined && !onGrid(c.offset, 0, 256)) ||
+      (c.muted !== undefined && typeof c.muted !== 'boolean') ||
+      (c.fill !== undefined && typeof c.fill !== 'boolean')
+    )
+      return null;
+    clips.push({
+      id: c.id,
+      patternId: pattern.id,
+      start: c.start,
+      length: c.length,
+      ...(c.offset !== undefined ? { offset: c.offset } : {}),
+      ...(c.muted !== undefined ? { muted: c.muted } : {}),
+      ...(c.fill !== undefined ? { fill: c.fill } : {}),
+    });
+  }
+  // A track plays one clip at a time.
+  for (const clip of [...clips].sort((a, b) => a.start - b.start)) {
+    const { track } = patterns.find((p) => p.id === clip.patternId)!;
+    if (clip.start < (ends[track] ?? 0)) return null;
+    ends[track] = clip.start + clip.length;
+  }
+  const markers: Marker[] = [];
+  for (const m of raw.markers) {
+    if (
+      !isRecord(m) ||
+      typeof m.name !== 'string' ||
+      !onGrid(m.beat, 0, MAX_SONG_BEATS)
+    )
+      return null;
+    markers.push({ beat: m.beat, name: m.name.trim().slice(0, 24) || 'Part' });
+  }
+  const automation = readAutomation(raw.automation);
+  return automation && { active, patterns, clips, markers, automation };
 }
 
 function readSlots(raw: unknown): ChordSlot[] | null {
@@ -856,10 +977,12 @@ function readContent(data: Record<string, unknown>): SectionContent | null {
   const bassStyle = (data.bassStyle ?? 'sustain') as BassStyle;
   const bend = readBend(data.bend ?? defaultBend);
   const customChordNotes = data.customChordNotes ?? null;
+  const bassNotes = data.bassNotes ?? null;
   if (
     !bend ||
     !BASS_STYLES.includes(bassStyle) ||
     (customChordNotes !== null && !validNotes(customChordNotes)) ||
+    (bassNotes !== null && !validNotes(bassNotes)) ||
     !isRecord(m) ||
     !isRecord(d) ||
     typeof m.enabled !== 'boolean' ||
@@ -882,10 +1005,13 @@ function readContent(data: Record<string, unknown>): SectionContent | null {
         : null;
   if (!instrument) return null;
   const phrases: Melody['phrases'] = Object.create(null);
-  for (const { id } of slots) {
-    if (!Object.hasOwn(m.phrases, id)) continue;
+  // A melody keeps the phrases of chords from other patterns it was played over.
+  const phraseIds = Object.keys(m.phrases);
+  if (phraseIds.length > 64) return null;
+  for (const id of phraseIds) {
     const notes = m.phrases[id];
     if (
+      !validId(id) ||
       !Array.isArray(notes) ||
       notes.length > 32 ||
       !notes.every(
@@ -904,9 +1030,7 @@ function readContent(data: Record<string, unknown>): SectionContent | null {
     density: clamp(m.density, 0, 1),
     style: m.style,
     phrases,
-    lockedSlots: m.lockedSlots.filter((id) =>
-      slots.some((slot) => slot.id === id),
-    ),
+    lockedSlots: m.lockedSlots.filter(validId).slice(0, 64),
   };
   if (
     (d.variation !== undefined && typeof d.variation !== 'number') ||
@@ -934,7 +1058,15 @@ function readContent(data: Record<string, unknown>): SectionContent | null {
       ? { fillEvery: Math.round(clamp(d.fillEvery, 0, 8)) }
       : {}),
   };
-  return { slots, customChordNotes, melody, drums, bassStyle, bend };
+  return {
+    slots,
+    customChordNotes,
+    bassNotes,
+    melody,
+    drums,
+    bassStyle,
+    bend,
+  };
 }
 
 function readMixState(
@@ -1046,9 +1178,17 @@ export function readLabState(parsed: unknown): SerializedLabState | null {
       reverbWet: clamp(fx.reverbWet, 0, 1),
     };
 
-    const content = readContent(parsed);
-    const song = readSong(parsed.song);
-    if (!content || !song) return null;
+    let content: LiveContent | null = readContent(parsed);
+    if (!content) return null;
+    let song: Song | null;
+    if (isRecord(parsed.song) && Array.isArray(parsed.song.clips))
+      song = readSong(parsed.song);
+    else {
+      const old = readSections(parsed.song);
+      if (!old) return null;
+      ({ live: content, song } = fromSections(content, old));
+    }
+    if (!song) return null;
     const mixState = readMixState(parsed, cleanFx, content.melody.instrument);
     if (!mixState) return null;
     const drumKit = parsed.drumKit ?? DEFAULT_KIT;
@@ -1114,16 +1254,10 @@ export function buildShareLink(
     melody: withoutPhrases(plain.melody),
     song: {
       ...plain.song,
-      sections: plain.song.sections.map((s) =>
-        s.content
-          ? {
-              ...s,
-              content: {
-                ...s.content,
-                melody: withoutPhrases(s.content.melody),
-              },
-            }
-          : s,
+      patterns: plain.song.patterns.map((p) =>
+        p.content?.melody
+          ? { ...p, content: { melody: withoutPhrases(p.content.melody) } }
+          : p,
       ),
     },
   };
@@ -1185,31 +1319,59 @@ function remapRolls(
       return moved;
     });
   }
+  // Bass and melody follow the chords only while they are as long as them. Otherwise they
+  // are loops of their own, which a change of chords must not cut.
+  const before = chordBeats(state.slots);
+  const after = chordBeats(slots);
+  const follows = (track: 'bass' | 'melody') =>
+    state.song.patterns.find((p) => p.id === state.song.active[track])?.beats ===
+    before;
+  const bass = state.bassNotes && follows('bass');
+  const melody = state.melody.notes && follows('melody');
   return {
     customChordNotes: state.customChordNotes
       ? remap(state.customChordNotes)
       : null,
-    notes: state.melody.notes ? remap(state.melody.notes) : undefined,
+    bassNotes: bass ? remap(state.bassNotes!) : (state.bassNotes ?? null),
+    notes: melody ? remap(state.melody.notes!) : state.melody.notes,
+    song:
+      after !== before && (bass || melody)
+        ? {
+            ...state.song,
+            patterns: state.song.patterns.map((p) =>
+              (bass && p.id === state.song.active.bass) ||
+              (melody && p.id === state.song.active.melody)
+                ? { ...p, beats: Math.min(256, after) }
+                : p,
+            ),
+          }
+        : state.song,
   };
 }
 
-const firstActiveBlock = (song: Song) =>
-  (song.blocks.find((b) => b.sectionId === song.activeId) ?? song.blocks[0]).id;
-
-const shareBend = (song: Song, bend: Bend): Song => ({
-  ...song,
-  sections: song.sections.map((section) =>
-    section.content
-      ? { ...section, content: { ...section.content, bend } }
-      : section,
+/** Notes drawn over a generated line start out as long as the chords that generated it. */
+const withLength = (s: LabState, track: 'bass' | 'melody') => ({
+  ...s.song,
+  patterns: s.song.patterns.map((p) =>
+    p.id === s.song.active[track] ? { ...p, beats: chordBeats(s.slots) } : p,
   ),
 });
 
-/** Sections that already differ must not be overwritten by the next edit. */
+const shareBend = (song: Song, bend: Bend): Song => ({
+  ...song,
+  patterns: song.patterns.map((p) =>
+    p.track === 'chords' && p.content
+      ? { ...p, content: { ...p.content, bend } }
+      : p,
+  ),
+});
+
+/** Patterns that already differ must not be overwritten by the next edit. */
 export const bendScopeOf = ({ song, bend }: Pick<SerializedLabState, 'song' | 'bend'>) => {
   const same = JSON.stringify(bend);
-  return song.sections.every(
-    ({ content }) => !content || JSON.stringify(content.bend) === same,
+  return song.patterns.every(
+    ({ track, content }) =>
+      track !== 'chords' || !content || JSON.stringify(content.bend) === same,
   )
     ? ('song' as const)
     : ('section' as const);
@@ -1223,7 +1385,7 @@ export const focusReset = (
   selectedSlotId: state.slots[0].id,
   activeSlotIndex: -1,
   activePadBank: 0 as const,
-  selectedBlockId: firstActiveBlock(state.song),
+  selectedClipIds: [] as readonly string[],
   cursorBeat: 0,
   loop: { enabled: true, start: 0, end: 0 },
 });
@@ -1235,7 +1397,7 @@ export const useLabStore = create<LabState>((set, get) => ({
   ...initialState,
   snap: 0.25,
   playMode: 'song',
-  selectedBlockId: firstActiveBlock(initialState.song),
+  selectedClipIds: [],
   cursorBeat: 0,
   loop: { enabled: true, start: 0, end: 0 },
   metronome: false,
@@ -1260,12 +1422,22 @@ export const useLabStore = create<LabState>((set, get) => ({
     set((s) =>
       track === 'chords'
         ? { customChordNotes: notes }
-        : { melody: { ...s.melody, enabled: true, notes: notes ?? undefined } },
+        : track === 'bass'
+          ? {
+              bassNotes: notes,
+              ...(notes && !s.bassNotes ? { song: withLength(s, 'bass') } : {}),
+            }
+          : {
+              melody: { ...s.melody, notes: notes ?? undefined },
+              ...(notes && !s.melody.notes
+                ? { song: withLength(s, 'melody') }
+                : {}),
+            },
     ),
   generate: (settings) =>
     set((s) => {
       const slots = generateProgression(s.key, settings, s.slots);
-      const { notes } = remapRolls(s, slots);
+      const { notes, bassNotes, song } = remapRolls(s, slots);
       const ids = new Set(slots.map((c) => c.id));
       return {
         slots,
@@ -1273,6 +1445,8 @@ export const useLabStore = create<LabState>((set, get) => ({
         activePadBank: 0,
         activePresetId: null,
         customChordNotes: null,
+        bassNotes,
+        song,
         melody: {
           ...s.melody,
           notes,
@@ -1714,12 +1888,13 @@ export const useLabStore = create<LabState>((set, get) => ({
           notes: [],
           lockedSlots: [],
         },
+        ...(s.melody.notes ? {} : { song: withLength(s, 'melody') }),
       };
     }),
   recordLiveMelodyStep: (midi) =>
     set((s) => {
       if (!s.keyboardRecordEnabled || !s.isPlaying || s.countingIn) return s;
-      // While the song plays another section there is no position to record at.
+      // While the song plays another melody there is no position to record at.
       if (s.playMode === 'song' && s.playhead.beat === undefined) return s;
       const resolved = resolveProgression(s.slots, s.voiceLeading);
       const slotIndex = s.activeSlotIndex >= 0 ? s.activeSlotIndex : 0;
@@ -1730,7 +1905,7 @@ export const useLabStore = create<LabState>((set, get) => ({
         s.playhead.beat ?? chord.startBeat + Math.max(0, s.playhead.melody) / 2;
       const startBeat = Math.floor(beat / s.snap) * s.snap;
       const target = resolved.find((c) => containsBeat(c, startBeat));
-      if (!target) return s;
+      if (!target && !s.melody.notes) return s;
       const notes = melodyNotes(resolved, s.key, s.melody).filter(
         (n) => n.startBeat !== startBeat || n.midi !== midi,
       );
@@ -1745,10 +1920,12 @@ export const useLabStore = create<LabState>((set, get) => ({
       return {
         melody: {
           ...s.melody,
-          enabled: true,
           notes,
-          lockedSlots: [...new Set([...s.melody.lockedSlots, target.slotId])],
+          lockedSlots: target
+            ? [...new Set([...s.melody.lockedSlots, target.slotId])]
+            : s.melody.lockedSlots,
         },
+        ...(s.melody.notes ? {} : { song: withLength(s, 'melody') }),
       };
     }),
   selectedSlotId: initialState.slots[0].id,
@@ -1797,6 +1974,8 @@ export const useLabStore = create<LabState>((set, get) => ({
       );
       return {
         customChordNotes: roll.customChordNotes,
+        bassNotes: roll.bassNotes,
+        song: roll.song,
         activePresetId: null,
         slots: nextSlots,
         activePadBank: nextSlots.length > 8 ? 1 : 0,
@@ -1836,6 +2015,8 @@ export const useLabStore = create<LabState>((set, get) => ({
 
       return {
         customChordNotes: roll.customChordNotes,
+        bassNotes: roll.bassNotes,
+        song: roll.song,
         activePresetId: null,
         slots: nextSlots,
         selectedSlotId: nextId,
@@ -1884,6 +2065,8 @@ export const useLabStore = create<LabState>((set, get) => ({
         activePresetId: null,
         slots,
         customChordNotes: roll.customChordNotes,
+        bassNotes: roll.bassNotes,
+        song: roll.song,
         melody: { ...state.melody, notes: roll.notes },
       };
     }),
@@ -1926,6 +2109,8 @@ export const useLabStore = create<LabState>((set, get) => ({
         slots: nextSlots,
         activePadBank: nextSlots.length <= 8 ? 0 : state.activePadBank,
         customChordNotes: roll.customChordNotes,
+        bassNotes: roll.bassNotes,
+        song: roll.song,
         melody: {
           ...state.melody,
           notes: roll.notes,
@@ -2053,6 +2238,7 @@ export const useLabStore = create<LabState>((set, get) => ({
     set({
       ...data,
       customChordNotes: data.customChordNotes ?? null,
+      bassNotes: data.bassNotes ?? null,
       ...focusReset(data),
     }),
 }));

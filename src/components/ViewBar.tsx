@@ -1,10 +1,33 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { audioEngine } from '../engine/audioEngine';
-import { CHANNEL_VIEWS, STUDIO_CHANNELS, useLabStore } from '../store/useLabStore';
+import { findPattern } from '../engine/song';
+import { renamePattern } from '../store/songActions';
+import {
+  CHANNEL_VIEWS,
+  STUDIO_CHANNELS,
+  useLabStore,
+  type ChannelSubView,
+  type StudioChannel,
+} from '../store/useLabStore';
 import { FX_BUS_IDS } from '../types/fx';
 import { tracks } from '../types/music';
+import { showEditor, useLayout } from './layout';
+import { NameField } from './Menu';
 
-const mainLabels = { chords: 'PADS / ROLL', melody: 'KEY PLAY', drums: 'STEPS & KIT' };
+const LABELS: Record<ChannelSubView, string> = {
+  main: 'Edit',
+  roll: 'Piano roll',
+  bend: 'Bend',
+  synth: 'Sound',
+  feel: 'Feel & tone',
+  fx: 'Effects',
+};
+const MAIN_LABELS: Partial<Record<StudioChannel, string>> = {
+  chords: 'Chords',
+  bass: 'Line',
+  melody: 'Melody',
+  drums: 'Steps & kit',
+};
 
 export function ViewBar() {
   const channel = useLabStore((s) => s.activeChannel);
@@ -16,9 +39,16 @@ export function ViewBar() {
   const masterMuted = useLabStore((s) => s.masterMix.muted);
   const keyPlay = useLabStore((s) => s.keyboardPlayEnabled);
   const bending = useLabStore((s) => s.bend.enabled);
-  const section = useLabStore(
-    (s) => s.song.sections.find((x) => x.id === s.song.activeId)!.name,
+  const open = useLabStore((s) =>
+    channel === 'master' || channel === 'mix'
+      ? null
+      : findPattern(s.song, s.song.active[channel]),
   );
+  const uses = useLabStore((s) =>
+    open ? s.song.clips.filter((c) => c.patternId === open.id).length : 0,
+  );
+  const dock = useLayout((s) => s.dock);
+  const [renaming, setRenaming] = useState(false);
   const solo = tracks.some((track) => mix[track].solo);
   const lamps = useRef(new Map<string, HTMLElement>());
 
@@ -36,9 +66,6 @@ export function ViewBar() {
 
   return (
     <div className="view-bar" role="navigation" aria-label="Studio navigation">
-      <strong className="view-section" title="Section open in the editors">
-        {section}
-      </strong>
       <div className="view-tabs" role="group" aria-label="Channels">
         {STUDIO_CHANNELS.map((id, index) => {
           const muted = id === 'master' ? masterMuted :
@@ -50,7 +77,12 @@ export function ViewBar() {
               aria-label={id.toUpperCase()} aria-pressed={channel === id}
               aria-keyshortcuts={shortcut} data-channel={id} data-muted={muted}
               title={`${id.toUpperCase()}${muted ? ' · Muted' : ''}${count === null ? '' : ` · ${count} active FX`}${shortcut ? ` [${shortcut}]` : ''}`}
-              onClick={() => select(id)}>
+              onClick={() => {
+                // The tab of the editor on screen also closes it.
+                if (id === channel && dock !== 'closed') useLayout.setState({ dock: 'closed' });
+                else showEditor();
+                select(id);
+              }}>
               {id !== 'mix' && <i ref={(el) => {
                 if (el) lamps.current.set(id, el);
                 else lamps.current.delete(id);
@@ -61,18 +93,57 @@ export function ViewBar() {
           );
         })}
       </div>
-      {channel !== 'mix' && (
+      {open && dock !== 'closed' && (
+        <div className="view-pattern">
+          {renaming ? (
+            <NameField
+              value={open.name}
+              label="Pattern name"
+              onDone={(name) => {
+                setRenaming(false);
+                if (name) renamePattern(open.id, name);
+              }}
+            />
+          ) : (
+            <button type="button" title="Click to rename this pattern" onClick={() => setRenaming(true)}>
+              {open.name}
+            </button>
+          )}
+          <small>
+            {uses > 1 ? `changes ${uses} clips` : uses ? 'in 1 clip' : 'not in the song yet'}
+          </small>
+        </div>
+      )}
+      {channel !== 'mix' && dock !== 'closed' && (
         <div className="view-modes" role="group" aria-label={`${channel} modes`}>
           {CHANNEL_VIEWS[channel].map((mode) => (
             <button type="button" className="view-tab" key={mode}
               aria-pressed={view === mode} onClick={() => selectView(mode)}>
               {mode === 'bend' && <i data-signal={bending ? '' : undefined} />}
-              {channel === 'master' ? 'MASTER FX' :
-                mode === 'main' && channel !== 'bass' ? mainLabels[channel] : mode.toUpperCase()}
+              {(mode === 'main' && MAIN_LABELS[channel]) || LABELS[mode]}
             </button>
           ))}
         </div>
       )}
+      <div className="dock-size" role="group" aria-label="Editor size">
+        <button
+          type="button"
+          aria-label={dock === 'full' ? 'Show the arrangement again' : 'Fill the window with the editor'}
+          title={dock === 'full' ? 'Show the arrangement again' : 'Fill the window with the editor'}
+          aria-pressed={dock === 'full'}
+          onClick={() => useLayout.setState({ dock: dock === 'full' ? 'open' : 'full' })}
+        >
+          <svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 5V2h3M9 2h3v3M12 9v3H9M5 12H2V9" /></svg>
+        </button>
+        <button
+          type="button"
+          aria-label={dock === 'closed' ? 'Open the editor' : 'Close the editor'}
+          title={dock === 'closed' ? 'Open the editor' : 'Close the editor'}
+          onClick={() => useLayout.setState({ dock: dock === 'closed' ? 'open' : 'closed' })}
+        >
+          <svg viewBox="0 0 14 14" aria-hidden="true"><path d={dock === 'closed' ? 'M3 9l4-4 4 4' : 'M3 5l4 4 4-4'} /></svg>
+        </button>
+      </div>
     </div>
   );
 }

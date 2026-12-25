@@ -4,7 +4,7 @@ import { automationAt, fromNormal } from './automation';
 import { MAX_BEND_DEPTH, bendMode, bendTuning, noteBend } from './bend';
 import { drumHits, gm } from './drumEngine';
 import type { ScheduledNote } from './roll';
-import { compileTimeline, placeBlocks } from './song';
+import { compileTimeline } from './song';
 
 function createMidi(bpm: number) {
   const safeBpm = Math.max(30, Math.min(240, bpm));
@@ -116,7 +116,7 @@ export interface MidiOptions {
   readonly audibleOnly?: boolean;
 }
 
-/** Exports what the transport plays: the whole arrangement or the section being edited. */
+/** Exports what the transport plays: the whole arrangement or the open patterns. */
 export function buildSongMidi(
   state: SerializedLabState,
   mode: 'section' | 'song',
@@ -168,15 +168,13 @@ export function buildSongMidi(
     included('drums') && ticks.some((t) => t.drums) ? add('Drums', 9) : null;
 
   if (mode === 'song')
-    for (const { section, start } of placeBlocks(state))
+    state.song.markers.forEach(({ name, beat: at }, i) =>
       midi.header.meta.push({
         type: 'marker',
-        text: markerText(
-          section.name,
-          `Section ${state.song.sections.indexOf(section) + 1}`,
-        ),
-        ticks: start * ppq,
-      });
+        text: markerText(name, `Part ${i + 1}`),
+        ticks: at * ppq,
+      }),
+    );
 
   const addNote = (track: MidiTrack, { note, time }: TimedNote) =>
     track.addNote({
@@ -233,7 +231,7 @@ export function buildSongMidi(
             chord: chord.map((n) => n.note.midi),
             voice,
             songBeat: at,
-            sectionBeat: tick.step / 4,
+            sectionBeat: (tick.at.chords?.step ?? 0) / 4,
             durationBeats,
             key: state.key,
             bpm: safeBpm,
@@ -251,9 +249,9 @@ export function buildSongMidi(
     for (const [channel, timed] of lines) strike([timed], 0, channel);
 
     if (tick.drums && drums)
-      for (const hit of drumHits(tick.drums, tick.step, safeBpm, {
-        bar: Math.floor((index - tick.step) / 16) + Math.floor(tick.step / 16),
-        fill: tick.fill,
+      for (const hit of drumHits(tick.drums.drums, tick.drums.step, safeBpm, {
+        bar: tick.drums.bar,
+        fill: tick.drums.fill,
         seed: state.humanize.seed,
       }))
         drums.addNote({

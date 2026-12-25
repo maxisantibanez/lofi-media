@@ -24,10 +24,10 @@ describe('useLabStore', () => {
     store.setActiveChannel('drums', 'synth');
     expect(useLabStore.getState().channelSubView).toBe('main');
     store.setChannelSubView('fx');
-    store.setActiveChannel('bass', 'main');
-    expect(useLabStore.getState().channelSubView).toBe('synth');
+    store.setActiveChannel('bass', 'bend');
+    expect(useLabStore.getState().channelSubView).toBe('main');
     store.setActiveChannel('master');
-    expect(useLabStore.getState().channelSubView).toBe('fx');
+    expect(useLabStore.getState().channelSubView).toBe('feel');
     store.setActiveChannel('mix');
     store.setActiveChannel('melody');
     expect(useLabStore.getState().channelSubView).toBe('synth');
@@ -79,12 +79,14 @@ describe('useLabStore', () => {
     expect(restored).not.toHaveProperty('sampleNames');
   });
 
-  it('opens legacy projects with both additional tracks disabled', () => {
+  it('opens legacy projects without clips for the tracks they had off', () => {
     const legacy = JSON.stringify(extractSerializableState(useLabStore.getState()),
-      (key, value) => ['drums', 'melody', 'mix'].includes(key) ? undefined : value);
+      (key, value) => ['drums', 'melody', 'mix', 'song'].includes(key) ? undefined : value);
     const restored = deserializeLabState(btoa(legacy));
-    expect(restored?.melody.enabled).toBe(false);
-    expect(restored?.drums.enabled).toBe(false);
+    const { patterns, clips } = restored!.song;
+    expect(
+      clips.map((c) => patterns.find((p) => p.id === c.patternId)?.track),
+    ).toEqual(['chords', 'bass']);
     expect(restored?.mix.chords.volume).toBe(1);
   });
 

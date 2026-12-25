@@ -75,7 +75,7 @@ function Position() {
       const beat =
         playMode === 'song'
           ? audioEngine.getSongBeat()
-          : (audioEngine.getRollBeat() ?? 0);
+          : (audioEngine.getRollBeat('chords') ?? 0);
       const value = `${Math.floor(beat / 4) + 1}.${(Math.floor(beat) % 4) + 1}.${(Math.floor(beat * 4) % 4) + 1}`;
       if (text.current && text.current.textContent !== value)
         text.current.textContent = value;
@@ -292,10 +292,10 @@ export const TransportBar: React.FC = () => {
             title={
               mode === 'song'
                 ? 'Play the whole arrangement'
-                : 'Repeat only the section you are editing'
+                : 'Repeat the open patterns while you work on them'
             }
           >
-            {mode}
+            {mode === 'song' ? 'Song' : 'Pattern'}
           </button>
         ))}
       </div>

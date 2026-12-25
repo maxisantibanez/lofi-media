@@ -64,21 +64,15 @@ describe('share links', () => {
       melody: { ...state.melody, phrases: phrases() },
       song: {
         ...state.song,
-        sections: Array.from({ length: 16 }, (_, i) => {
-          const s = state.song.sections[i];
-          const content = state.song.sections.find((x) => x.content)!.content!;
-          return s && !s.content
-            ? s
-            : {
-                id: s?.id ?? `extra-${i}`,
-                name: s?.name ?? `Extra ${i}`,
-                content: {
-                  ...content,
-                  slots,
-                  melody: { ...content.melody, phrases: phrases() },
-                },
-              };
-        }),
+        patterns: [
+          ...state.song.patterns,
+          ...Array.from({ length: 15 }, (_, i) => ({
+            id: `extra-${i}`,
+            track: 'melody' as const,
+            name: `Extra ${i}`,
+            content: { melody: { ...state.melody, phrases: phrases() } },
+          })),
+        ],
       },
     };
   };
@@ -95,9 +89,9 @@ describe('share links', () => {
     expect(url.length).toBeLessThanOrEqual(SHARE_LIMIT);
     expect(missing).toEqual(['synth sounds and effects', 'melody phrases']);
     const back = opened(url)!;
-    expect(back.song.blocks).toEqual(state.song.blocks);
-    expect(back.song.sections.map((s) => s.name)).toEqual(
-      state.song.sections.map((s) => s.name),
+    expect(back.song.clips).toEqual(state.song.clips);
+    expect(back.song.patterns.map((p) => p.name)).toEqual(
+      state.song.patterns.map((p) => p.name),
     );
     expect(() => buildShareUrl(state)).toThrow('too large');
   });
@@ -125,7 +119,7 @@ describe('share links', () => {
 
   it('refuses rather than dropping the arrangement', () => {
     lab().setRoll('melody', notes(2300));
-    expect(lab().song.blocks.length).toBeGreaterThan(1);
+    expect(lab().song.clips.length).toBeGreaterThan(1);
     expect(() => buildShareLink(lab())).toThrow('too large');
   });
 });
@@ -133,7 +127,7 @@ describe('share links', () => {
 describe('project files', () => {
   const reopen = (bytes: Uint8Array) =>
     parseProject(new TextDecoder().decode(bytes));
-  /** Sixteen sections of sixteen bars, each with both rolls written by hand. */
+  /** Sixteen patterns for each of the tracks written by hand, all of them full. */
   const full = (count: number, id?: () => string): SerializedLabState => {
     const state = extractSerializableState(lab());
     const content = {
@@ -144,24 +138,39 @@ describe('project files', () => {
       })),
       customChordNotes: notes(count, id),
       melody: { ...state.melody, notes: notes(count, id) },
-      drums: state.drums,
-      bassStyle: state.bassStyle,
-      bend: state.bend,
     };
+    const { slots, customChordNotes, melody } = content;
+    const { active } = state.song;
     return {
       ...state,
       ...content,
       song: {
-        activeId: 's0',
-        sections: Array.from({ length: 16 }, (_, i) => ({
-          id: `s${i}`,
-          name: `Part ${i}`,
-          ...(i ? { content } : {}),
-        })),
-        blocks: Array.from({ length: 64 }, (_, i) => ({
-          ...state.song.blocks[0],
-          id: `b${i}`,
-          sectionId: `s${i % 16}`,
+        ...state.song,
+        patterns: [
+          ...state.song.patterns
+            .filter((p) => !p.content)
+            .map((p) => (p.id === active.melody ? { ...p, beats: 256 } : p)),
+          ...Array.from({ length: 15 }, (_, i) => [
+            {
+              id: `c${i}`,
+              track: 'chords' as const,
+              name: `Chords ${i}`,
+              content: { slots, customChordNotes, bend: state.bend },
+            },
+            {
+              id: `m${i}`,
+              track: 'melody' as const,
+              name: `Lead ${i}`,
+              beats: 256,
+              content: { melody },
+            },
+          ]).flat(),
+        ],
+        clips: Array.from({ length: 16 }, (_, i) => ({
+          id: `clip-${i}`,
+          patternId: i ? `c${i - 1}` : active.chords,
+          start: i * 256,
+          length: 256,
         })),
       },
     };
@@ -194,22 +203,19 @@ describe('project files', () => {
     expect(() => makeProject(lab(), 'Busy')).toThrow(`${MAX_NOTES} notes`);
   }, 60000);
 
-  it('accepts a point on every half beat of the longest block', () => {
+  it('accepts a dense lane over a long song', () => {
     const state = full(1);
-    const points = Array.from({ length: 512 }, (_, i) => ({
-      beat: i / 2,
-      value: 0.5,
-    }));
-    const [first, ...rest] = state.song.blocks;
-    const automation = { 'vol:chords': points };
+    const automation = {
+      'vol:chords': Array.from({ length: 8000 }, (_, i) => ({
+        beat: i / 2,
+        value: 0.5,
+      })),
+    };
     const project = makeProject(
-      {
-        ...state,
-        song: { ...state.song, blocks: [{ ...first, automation }, ...rest] },
-      },
+      { ...state, song: { ...state.song, automation } },
       'Lanes',
     );
-    expect(project.state.song.blocks[0].automation).toEqual(automation);
+    expect(project.state.song.automation).toEqual(automation);
   });
 
   it('keeps the saved project when the browser storage is full', () => {
@@ -229,7 +235,7 @@ describe('project files', () => {
 });
 
 describe('cross-field checks', () => {
-  it('rejects drum rows of different lengths, live and inside sections', () => {
+  it('rejects drum rows of different lengths, live and inside patterns', () => {
     const state = extractSerializableState(lab());
     const kick = state.drums.pattern.KICK;
     const drums = {
@@ -237,11 +243,11 @@ describe('cross-field checks', () => {
       pattern: { ...state.drums.pattern, KICK: kick + kick },
     };
     expect(readLabState({ ...state, drums })).toBeNull();
-    const sections = state.song.sections.map((s) =>
-      s.content ? { ...s, content: { ...s.content, drums } } : s,
+    const patterns = state.song.patterns.map((p) =>
+      p.content?.drums ? { ...p, content: { drums } } : p,
     );
     expect(
-      readLabState({ ...state, song: { ...state.song, sections } }),
+      readLabState({ ...state, song: { ...state.song, patterns } }),
     ).toBeNull();
   });
 
@@ -268,7 +274,7 @@ describe('cross-field checks', () => {
         notes: undefined,
       },
     })!;
-    expect(read.melody.lockedSlots).toEqual([]);
+    expect(read.melody.lockedSlots).toEqual(['gone']);
     for (const mode of ['section', 'song'] as const) {
       const { ticks } = compileTimeline(read, mode);
       expect(ticks.length).toBeGreaterThan(0);

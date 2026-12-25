@@ -232,12 +232,6 @@
   }
 }
 @media (max-width: 680px) {
-  #root:has(.roll, .roll-modes) {
-    height: 100dvh;
-    min-height: 0;
-    overflow-y: auto;
-    align-items: start;
-  }
   .roll .rail {
     gap: 6px;
   }

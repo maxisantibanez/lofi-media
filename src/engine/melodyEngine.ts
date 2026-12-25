@@ -33,7 +33,7 @@ export function melodyPhrase(
     [2, 3, 4, 10, 11].includes((n - (Note.chroma(chord.root) ?? 0) + 12) % 12),
   );
   const anchors = guides.length ? guides : tones.length ? tones : passing;
-  const rng = createRng(melody.seed + chord.startBeat * 7919);
+  const rng = createRng(melody.seed + (chord.patternBeat ?? chord.startBeat) * 7919);
   let previous = anchors[Math.floor(rng() * anchors.length)];
   let arp = Math.floor(rng() * tones.length);
   let run = 0;

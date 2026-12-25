@@ -39,61 +39,25 @@ body {
   background:
     radial-gradient(ellipse at 45% 0, #303133, transparent 70%), #101113;
 }
+/* The window is the workstation: panels scroll inside, the page never does. */
+html,
+body {
+  height: 100%;
+  overflow: hidden;
+}
 #root {
-  display: grid;
-  min-height: 100svh;
-  place-items: center;
-  padding: 10px 10px 12px;
+  height: 100dvh;
 }
 .console {
-  position: relative;
-  width: min(100%, 1760px);
+  height: 100%;
   min-width: 0;
-  display: grid;
-  gap: 11px;
-  padding: 14px 26px 13px;
-  border: 1px solid #505155;
-  border-radius: 19px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 8px 8px;
   background:
     repeating-linear-gradient(#fff1 0, transparent 0.35px, transparent 3px),
     linear-gradient(120deg, #3c3e42, #27292d 38%, #202125 86%, #292b2f);
-  box-shadow:
-    inset 0 2px 1px #fff3,
-    inset 0 -2px 2px #000a,
-    0 3px #101114,
-    0 9px #191a1d,
-    0 11px 1px #040506,
-    0 24px 46px #000b;
-}
-.screw {
-  position: absolute;
-  left: 10px;
-  top: 10px;
-  width: 12px;
-  aspect-ratio: 1;
-  border-radius: 50%;
-  background:
-    linear-gradient(
-      40deg,
-      transparent 42%,
-      #0a0a0c 44% 54%,
-      #7778 56%,
-      transparent 65%
-    ),
-    linear-gradient(#55585e, #18191b);
-  box-shadow:
-    0 0 0 1px #101010,
-    0 1px 2px 1px #fff3,
-    inset 0 1px 2px #aaa5;
-}
-.screw:nth-child(even) {
-  left: auto;
-  right: 10px;
-  transform: rotate(80deg);
-}
-.screw:nth-child(n + 3) {
-  top: auto;
-  bottom: 10px;
 }
 header,
 .pads,
@@ -780,9 +744,6 @@ kbd {
     flex-wrap: wrap;
     gap: 12px;
   }
-  .console {
-    padding: 24px;
-  }
   .face {
     padding: 12px;
   }
@@ -791,10 +752,6 @@ kbd {
   }
 }
 @media (max-width: 930px) {
-  .console {
-    grid-template-columns: 100%;
-    gap: 15px;
-  }
   .scope {
     min-height: 255px;
   }
@@ -829,24 +786,6 @@ kbd {
   }
 }
 @media (max-width: 680px) {
-  #root {
-    padding: 9px 7px 24px;
-  }
-  .console {
-    padding: 20px 13px;
-    border-radius: 12px;
-  }
-  .screw {
-    width: 8px;
-    top: 6px;
-    left: 6px;
-  }
-  .screw:nth-child(even) {
-    right: 6px;
-  }
-  .screw:nth-child(n + 3) {
-    bottom: 6px;
-  }
   .bank {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -1033,10 +972,6 @@ kbd {
 
 .scope-hidden {
   display: none;
-}
-
-.workspace-view {
-  min-height: 540px;
 }
 
 /* Quick Master FX indicators in Perform strip */

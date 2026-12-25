@@ -8,13 +8,12 @@ import {
   type ScaleKeyMapping,
 } from '../engine/keyboardScale';
 import { melodyPhrase } from '../engine/melodyEngine';
-import { FxRack } from './FxRack';
 import { PianoRoll } from './PianoRoll';
 import { Generator } from './Generator';
 import { InstrumentSelect } from './Library';
 import { resolveProgression } from '../engine/voiceLeading';
 import { useLabStore } from '../store/useLabStore';
-import { type Melody } from '../types/music';
+import { BASS_STYLES, type Melody } from '../types/music';
 import { ChordEditor } from './ChordEditor';
 import { ChordGrid } from './ChordGrid';
 import { DrumDeck } from './DrumDeck';
@@ -23,65 +22,81 @@ import './deck.css';
 
 export function Deck() {
   const channel = useLabStore((s) => s.activeChannel);
-  const [roll, setRoll] = useState(false);
-  const modes = (
-    <div className="roll-modes" role="group" aria-label="Chord editor mode">
-      <button
-        className="key"
-        aria-pressed={!roll}
-        onClick={() => setRoll(false)}
-      >
-        Pads
-      </button>
-      <button className="key" aria-pressed={roll} onClick={() => setRoll(true)}>
-        Piano roll
-      </button>
-    </div>
-  );
+  const view = useLabStore((s) => s.channelSubView);
   switch (channel) {
     case 'chords':
       return (
         <>
           <ChordEditor />
-          {roll ? (
-            <PianoRoll track="chords">{modes}</PianoRoll>
+          {view === 'roll' ? (
+            <PianoRoll track="chords">
+              <h2>Chord notes</h2>
+            </PianoRoll>
           ) : (
-            <>
-              <ChordGrid>
-                {modes}
-                <Generator />
-              </ChordGrid>
-              <FxRack />
-            </>
+            <ChordGrid>
+              <Generator />
+            </ChordGrid>
           )}
         </>
       );
+    case 'bass':
+      return <BassDeck />;
     case 'melody':
       return <MelodyDeck />;
     case 'drums':
       return (
-        <>
-          <DrumDeck>
-            <h2>Step sequencer</h2>
-          </DrumDeck>
-          <FxRack />
-        </>
+        <DrumDeck>
+          <h2>Steps</h2>
+        </DrumDeck>
       );
     default:
       return null;
   }
 }
 
-export function MidiLabel() {
-  const melody = useLabStore((s) => s.melody.enabled);
-  const drums = useLabStore((s) => s.drums.enabled);
-  const names = ['CHORDS', 'BASS'];
-  if (melody) names.push('MELODY');
-  if (drums) names.push('DRUMS');
+function BassDeck() {
+  const style = useLabStore((s) => s.bassStyle);
+  const drawn = useLabStore((s) => !!s.bassNotes);
+  const setBassStyle = useLabStore((s) => s.setBassStyle);
+  const setRoll = useLabStore((s) => s.setRoll);
   return (
-    <b>
-      {names.length}-TRACK MIDI &nbsp; / &nbsp; {names.join(' + ')}
-    </b>
+    <>
+      <section className="panel editor module">
+        <div className="rail">
+          <h2>Bass line</h2>
+        </div>
+        <div className="line-styles" role="group" aria-label="Bass style">
+          {BASS_STYLES.map((name) => (
+            <button
+              type="button"
+              className="key"
+              key={name}
+              aria-pressed={!drawn && style === name}
+              onClick={() => {
+                if (drawn) setRoll('bass', null);
+                setBassStyle(name);
+              }}
+            >
+              {name}
+            </button>
+          ))}
+        </div>
+        <p className="deck-note">
+          {drawn
+            ? 'You drew this line by hand. Pick a style to follow the chords again.'
+            : 'The line follows whatever chords play in the song. Draw in the piano roll to write your own.'}
+        </p>
+        <div className="fields">
+          <label>
+            Instrument
+            <InstrumentSelect track="bass" label="Bass instrument" />
+          </label>
+        </div>
+      </section>
+      <PianoRoll track="bass">
+        <h2>Bass notes</h2>
+      </PianoRoll>
+    </>
   );
 }
 
@@ -212,14 +227,6 @@ function MelodyDeck() {
           >
             <i />
             KEY PLAY
-          </button>
-          <button
-            type="button"
-            className="key"
-            aria-pressed={melody.enabled}
-            onClick={() => setMelody({ enabled: !melody.enabled })}
-          >
-            Melody {melody.enabled ? 'on' : 'off'}
           </button>
         </div>
 

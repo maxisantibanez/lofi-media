@@ -7,7 +7,6 @@ import {
   fromNormal,
   toNormal,
 } from '../engine/automation';
-import { songLanes, type PlacedBlock } from '../engine/song';
 import { setLane } from '../store/songActions';
 import { useLabStore } from '../store/useLabStore';
 import type { AutomationPoint } from '../types/music';
@@ -24,7 +23,7 @@ const focusPoint = (box: HTMLElement | null, index: number) => {
   return !!dot;
 };
 
-export function useLane(placed: readonly PlacedBlock[], total: number) {
+export function useLane(total: number) {
   const [chosen, choose] = useState('vol:chords');
   const [draft, setDraft] = useState<AutomationPoint[] | null>(null);
   const mix = useLabStore((s) => s.mix);
@@ -35,10 +34,10 @@ export function useLane(placed: readonly PlacedBlock[], total: number) {
     () => automationTargets({ mix, masterMix, fxRack, bend }),
     [mix, masterMix, fxRack, bend],
   );
-  const lanes = useMemo(() => songLanes(placed), [placed]);
+  const lanes = useLabStore((s) => s.song.automation);
   // An effect can disappear from the rack while its lane is on screen.
   const target = targets.find((t) => t.key === chosen) ?? targets[0];
-  const points = draft ?? lanes.get(target.key) ?? [];
+  const points = draft ?? lanes[target.key] ?? [];
   const box = useRef<HTMLDivElement>(null);
   const adder = useRef<HTMLButtonElement>(null);
   return {
@@ -98,7 +97,7 @@ export function AutomationHeader({ lane }: { lane: Lane }) {
                 .map((t) => (
                   <option key={t.key} value={t.key}>
                     {t.label}
-                    {lanes.has(t.key) ? ' (drawn)' : ''}
+                    {lanes[t.key] ? ' (drawn)' : ''}
                   </option>
                 ))}
             </optgroup>

@@ -19,13 +19,14 @@ src/
 │   └── music.ts            # Contratos de datos inmutables
 ├── store/
 │   ├── useLabStore.ts      # Estado global + validación y enlaces
-│   ├── songActions.ts      # Edición de secciones, bloques y automatización
+│   ├── songActions.ts      # Edición de patrones, clips y automatización
 │   ├── history.ts          # Deshacer / rehacer
 │   └── projects.ts         # Proyectos .hlab.json y ranuras locales
 ├── engine/
 │   ├── voiceLeading.ts     # Algoritmo puro de voicings e inversiones (sin Tone.js)
 │   ├── humanizer.ts        # Cálculo puro de strum, jitter, swing y velocity
-│   ├── song.ts             # Compila secciones y bloques a un timeline de semicorcheas
+│   ├── song.ts             # Compila patrones y clips a un timeline de semicorcheas
+│   ├── arranger.ts         # Forma de canción y conversión de proyectos antiguos
 │   ├── bend.ts             # Curvas de bend
 │   ├── automation.ts       # Destinos y lectura de curvas
 │   ├── pluckedString.ts    # Cuerda pulsada
@@ -34,7 +35,9 @@ src/
 ├── data/
 │   └── presets.ts          # Presets de proyecto
 └── components/
-    ├── Timeline.tsx        # Arreglo: bloques, clips, regla y loop
+    ├── Timeline.tsx        # Arreglo: clips, gestos, partes y zoom
+    ├── Browser.tsx         # Patrones del proyecto y biblioteca
+    ├── Dock.tsx            # Editor inferior redimensionable
     ├── AutomationLane.tsx  # Curvas de automatización
     ├── BendView.tsx        # Editor de bend
     ├── TransportBar.tsx    # Play/Stop, BPM, Key, Preset selector, Export MIDI, Share URL
@@ -70,16 +73,19 @@ src/
 - Cambiar BPM, filtros o humanización en vivo **no** debe generar clics ni fugas de memoria al reiniciar el `Transport`.
 
 ### 4.5 Canción
-- Un proyecto tiene **secciones** (acordes, melodía, batería, bajo y bend propios) y una lista de **bloques** que las colocan en el tiempo. Varios bloques pueden compartir sección; "Make variation" las separa.
-- La sección en edición vive en la raíz del estado y no lleva `content` en `song.sections`. Las demás guardan ahí el suyo.
-- Cada bloque guarda sus pistas silenciadas, su fill y su automatización, en beats desde su inicio, para que viajen con él.
-- Modos de reproducción: `section` repite la sección en edición; `song` recorre los bloques, con bucle opcional de toda la canción o de un rango.
-- Todo está en 4/4. Una sección puede no terminar en compás completo: la rejilla y el metrónomo de la canción siguen siendo globales y el fill termina al final del bloque.
+- Un proyecto tiene **patrones** por pista (acordes, bajo, melodía, batería) y **clips** que los colocan en el timeline. Varios clips pueden compartir patrón; "Make unique" los separa.
+- El patrón abierto de cada pista vive en la raíz del estado y no lleva `content` en `song.patterns`. Los demás guardan ahí el suyo.
+- Una pista toca un clip a la vez: el que se suelta recorta a los que cubre. Un clip más largo que su patrón lo repite; `offset` indica por dónde empieza.
+- El bajo y la melodía generados siguen a los acordes que suenan debajo. Dibujados a mano, tienen longitud propia.
+- La automatización y los marcadores van en beats de la canción.
+- Modos de reproducción: `section` repite los patrones abiertos; `song` recorre los clips, con bucle opcional de toda la canción o de un rango.
+- Los proyectos y enlaces anteriores (secciones y bloques) se convierten a clips al abrirlos, en `arranger.ts`.
+- Todo está en 4/4, sobre una rejilla de semicorcheas.
 - La automatización y sus curvas solo actúan en modo `song`. Al parar, cada control vuelve a su valor.
 
 ### 4.6 Bend de acordes
 - `bend.ts` es la única fuente de la curva: la usan la pantalla, el sintetizador y el MIDI.
-- Alcance: por defecto el bend se edita para toda la canción; "Only <sección>" lo limita a la que está abierta.
+- Alcance: por defecto el bend se edita para toda la canción; "Only <patrón>" lo limita al que está abierto.
 - Afinación: **In key** (cada nota se detiene en notas de la tonalidad y pasa de una a otra con un glide corto), **Tape** (acordes, bajo y melodía se mueven juntos) y **Free** (la curva tal cual, solo en los acordes). Los archivos sin este dato abren en In key.
 - Modos: Global (una curva continua para toda la canción), Retrigger (reinicia en cada ataque) y MPE (una curva por nota).
 
@@ -89,9 +95,9 @@ src/
 - Siete kits de batería (`drumKits.ts`): Lo-Fi, Hip-Hop, House y Techno, más tres variantes con clap en la pista de caja. El kit es del proyecto entero; las muestras propias lo sustituyen solo en esa sesión.
 
 ### 4.8 Exportación MIDI (`midiExporter.ts`)
-- Archivo Formato 1 con el BPM y 4/4 en la cabecera. Exporta lo que reproduce el transporte: la canción o la sección.
+- Archivo Formato 1 con el BPM y 4/4 en la cabecera. Exporta lo que reproduce el transporte: la canción o los patrones abiertos.
 - Pistas `Chords` y `Bass` siempre; `Melody` y `Drums` (canal 10) si contienen notas. Las notas que necesitan curvas de bend distintas a la vez usan pistas y canales adicionales.
-- El bend se escribe con un rango de 12 semitonos (RPN 0). En modo canción hay un marcador por bloque.
+- El bend se escribe con un rango de 12 semitonos (RPN 0). En modo canción hay un marcador por cada parte con nombre.
 - Por defecto incluye todas las pistas; opcionalmente, solo las audibles según mute y solo.
 - La automatización de volumen, panorama y efectos no se exporta.
 

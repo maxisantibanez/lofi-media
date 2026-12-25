@@ -58,6 +58,8 @@ export interface ResolvedChord {
   readonly startBeat: number;
   readonly durationBeats: number;
   readonly muted: boolean;
+  /** Place in its own pattern, which seeds the generated melody wherever the chord lands. */
+  readonly patternBeat?: number;
 }
 
 export interface HumanizedNoteEvent {
@@ -171,39 +173,56 @@ export interface Bend {
   random: number;
 }
 
-export interface SectionContent {
+/** What the editors work on: the open pattern of every track. */
+export interface LiveContent {
   readonly slots: readonly ChordSlot[];
   readonly customChordNotes?: PianoRollNote[] | null;
+  readonly bend: Bend;
+  readonly bassStyle: BassStyle;
+  /** Hand-drawn bass line; without it the bass follows the chords. */
+  readonly bassNotes?: PianoRollNote[] | null;
   readonly melody: Melody;
   readonly drums: Drums;
-  readonly bassStyle: BassStyle;
-  readonly bend: Bend;
 }
-/** The section being edited has no content here: it lives at the top level of the state. */
-export interface SongSection {
+/** The open pattern of a track has no content here: it lives at the top level of the state. */
+export interface Pattern {
   readonly id: string;
+  readonly track: Track;
   readonly name: string;
-  readonly content?: SectionContent;
+  /** Loop length of hand-drawn bass and melody notes. */
+  readonly beats?: number;
+  readonly content?: Partial<LiveContent>;
+}
+export interface Clip {
+  readonly id: string;
+  readonly patternId: string;
+  readonly start: number;
+  readonly length: number;
+  /** Beats of the pattern skipped at the start; the pattern repeats to fill the clip. */
+  readonly offset?: number;
+  readonly muted?: boolean;
+  /** Ends a drum clip with a fill. */
+  readonly fill?: boolean;
+}
+export interface Marker {
+  readonly beat: number;
+  readonly name: string;
 }
 export interface AutomationPoint {
   readonly beat: number;
   readonly value: number;
 }
-export interface SongBlock {
-  readonly id: string;
-  readonly sectionId: string;
-  readonly muted: readonly Track[];
-  readonly fill: boolean;
-  /** Normalized values, with beats counted from the start of the block. */
+export interface Song {
+  /** Open pattern of each track. */
+  readonly active: Readonly<Record<Track, string>>;
+  readonly patterns: readonly Pattern[];
+  readonly clips: readonly Clip[];
+  readonly markers: readonly Marker[];
+  /** Normalized values in song beats. */
   readonly automation: Readonly<Record<string, readonly AutomationPoint[]>>;
 }
-export interface Song {
-  readonly activeId: string;
-  readonly sections: readonly SongSection[];
-  readonly blocks: readonly SongBlock[];
-}
 
-export interface SerializedLabState extends SectionContent {
+export interface SerializedLabState extends LiveContent {
   readonly song: Song;
   readonly drumKit: string;
   readonly mix: Mixer;

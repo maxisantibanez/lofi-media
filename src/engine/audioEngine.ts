@@ -23,9 +23,6 @@ import { FxChainEngine } from './fx/fxChainEngine';
 import { humanizeChord } from './humanizer';
 import {
   compileTimeline,
-  pickContent,
-  placeBlocks,
-  sectionContent,
   type Timeline,
 } from './song';
 import { ModularPolySynth, type VoiceBend } from './synthEngine';
@@ -207,21 +204,12 @@ class AudioEngine {
 
     if (!before) return;
     const after = ticks[this.current];
-    const oldBlock = old.song.blocks[before.blockIndex];
-    const block = after && state.song.blocks[after.blockIndex];
-    // Turning a section into a variation gives it a new id but leaves its music alone.
-    const music = (from: typeof old, id: string) =>
-      JSON.stringify(pickContent(sectionContent(from, id)));
-    const moved =
-      !after ||
-      block?.id !== oldBlock?.id ||
-      after.step !== before.step ||
-      (after.sectionId !== before.sectionId &&
-        music(old, before.sectionId) !== music(state, after.sectionId));
     const now = Tone.now();
     for (const track of tracks) {
-      const muted = block?.muted.includes(track) && !oldBlock?.muted.includes(track);
-      if (!moved && !muted) continue;
+      const was = before.at[track];
+      const is = after?.at[track];
+      // Opening or copying the pattern of a clip leaves what it plays alone.
+      if (!was || (was.clipId === is?.clipId && was.step === is.step)) continue;
       if (track === 'drums') this.kit?.stop();
       else this.synths.get(track)?.endSequence(now);
     }
@@ -288,10 +276,7 @@ class AudioEngine {
     const index = this.step % ticks.length;
     const tick = ticks[index];
     this.current = index;
-    // Counted along the section, so a block that starts off the grid keeps whole bars.
-    const bar =
-      Math.floor((index - tick.step) / 16) +
-      Math.floor(tick.step / 16) + this.cycle * Math.ceil(ticks.length / 16);
+    const passed = this.cycle * Math.ceil(ticks.length / 16);
 
     const region = this.loopRegion();
     this.step = index + 1;
@@ -307,32 +292,36 @@ class AudioEngine {
       if (!state.loop.enabled) this.tail = 16;
     }
 
-    const editing = tick.sectionId === state.song.activeId;
     Tone.getDraw().schedule(() => {
       if (!useLabStore.getState().isPlaying) return;
       this.lastTickTime = time;
+      const { active } = useLabStore.getState().song;
+      const beats: Partial<Record<Track, number>> = {};
+      for (const track of tracks) {
+        const place = tick.at[track];
+        if (place?.patternId === active[track]) beats[track] = place.step / 4;
+      }
       useLabStore.setState({
         playhead: {
-          drum: editing ? tick.step : -1,
-          melody: editing ? Math.floor(tick.slotStep / 2) : -1,
-          ...(editing ? { beat: tick.step / 4 } : {}),
+          drum: beats.drums === undefined ? -1 : beats.drums * 4,
+          melody: -1,
+          beats,
+          ...(beats.melody !== undefined ? { beat: beats.melody } : {}),
           ...(inSong ? { song: index / 4 } : {}),
         },
-        activeSlotIndex: editing ? tick.slotIndex : -1,
+        activeSlotIndex: beats.chords === undefined ? -1 : tick.slotIndex,
       });
     }, time);
 
-    // Sections of odd length must not shift the bars of the song.
-    const gridStep = inSong ? index : tick.step;
-    if (state.metronome && gridStep % 4 === 0)
-      this.playClick(time, gridStep % 16 === 0);
-    this.fxEngine?.notifyTransportStep(tick.step % 16, time, state.bpm);
+    if (state.metronome && index % 4 === 0) this.playClick(time, index % 16 === 0);
+    this.fxEngine?.notifyTransportStep(index % 16, time, state.bpm);
     if (inSong) this.applyAutomation(index / 4, time, stepSec);
 
     if (tick.drums) {
-      for (const hit of drumHits(tick.drums, tick.step, state.bpm, {
-        bar,
-        fill: tick.fill,
+      const { drums, step, bar, fill } = tick.drums;
+      for (const hit of drumHits(drums, step, state.bpm, {
+        bar: bar + passed,
+        fill,
         seed: state.humanize.seed,
       }))
         this.kit?.hit(hit.channel, time + hit.offsetSec, hit.velocity);
@@ -353,7 +342,7 @@ class AudioEngine {
         chord,
         voice: ev.track === 'chords' ? voice++ : 0,
         songBeat: index / 4,
-        sectionBeat: tick.step / 4,
+        sectionBeat: (tick.at.chords?.step ?? 0) / 4,
         durationBeats: (ev.durationSec * state.bpm) / 60,
         key: state.key,
         bpm: state.bpm,
@@ -428,11 +417,11 @@ class AudioEngine {
     return clamp(((now - this.lastTickTime) * bpm) / 60, 0, 0.25);
   }
 
-  /** Position inside the edited section, or null while another one is playing. */
-  getRollBeat() {
+  /** Position inside the open pattern of a track, or null while another one is playing. */
+  getRollBeat(track: Track) {
     const { playhead, isPlaying } = useLabStore.getState();
-    if (!isPlaying || playhead.beat === undefined) return null;
-    return playhead.beat + this.sinceTick();
+    const beat = playhead.beats?.[track];
+    return !isPlaying || beat === undefined ? null : beat + this.sinceTick();
   }
 
   /** Progress of the last bent chord along the curve, 0 to 1, or null at rest. */
@@ -447,18 +436,12 @@ class AudioEngine {
     return bendMode(bend) === 'global' ? turns % 1 : Math.min(1, turns);
   }
 
-  /** Position in the song; a looping section is shown on its selected block. */
+  /** Position in the song. Looping patterns leave the song where it was. */
   getSongBeat() {
-    const state = useLabStore.getState();
-    const { playhead } = state;
-    if (!state.isPlaying) return state.cursorBeat;
-    if (playhead.song !== undefined) return playhead.song + this.sinceTick();
-    const block = placeBlocks(state).find(
-      (b) => b.block.id === state.selectedBlockId,
-    );
-    return state.playMode === 'section' && block && playhead.beat !== undefined
-      ? block.start + playhead.beat + this.sinceTick()
-      : state.cursorBeat;
+    const { playhead, isPlaying, cursorBeat } = useLabStore.getState();
+    return isPlaying && playhead.song !== undefined
+      ? playhead.song + this.sinceTick()
+      : cursorBeat;
   }
 
   async ensureInitialized(): Promise<void> {
@@ -609,7 +592,8 @@ class AudioEngine {
         state.humanize !== prevState.humanize || state.melody !== prevState.melody ||
         state.voiceLeading !== prevState.voiceLeading ||
         state.drums !== prevState.drums ||
-        state.bassStyle !== prevState.bassStyle || state.bend !== prevState.bend ||
+        state.bassStyle !== prevState.bassStyle ||
+        state.bassNotes !== prevState.bassNotes || state.bend !== prevState.bend ||
         state.song !== prevState.song || state.playMode !== prevState.playMode
       )
         this.compile();
@@ -617,11 +601,8 @@ class AudioEngine {
       if (state.drumKit !== prevState.drumKit)
         void this.kit?.setKit(state.drumKit);
       if (state.playMode !== prevState.playMode && state.isPlaying) {
-        const block = placeBlocks(state).find(
-          (b) => b.block.id === state.selectedBlockId,
-        );
         this.cycle = 0;
-        this.jump(state.playMode === 'song' ? (block?.start ?? 0) * 4 : 0);
+        this.jump(state.playMode === 'song' ? this.startStep() : 0);
         if (state.playMode === 'section') this.clearAutomation();
       }
       if (

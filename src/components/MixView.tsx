@@ -184,13 +184,9 @@ export const MixView: React.FC = () => {
   const select = useLabStore((s) => s.setActiveChannel);
   const masterMix = useLabStore((s) => s.masterMix);
   const fxRack = useLabStore((s) => s.fxRack);
-  const melodyEnabled = useLabStore((s) => s.melody.enabled);
-  const drumsEnabled = useLabStore((s) => s.drums.enabled);
 
   const setMix = useLabStore((s) => s.setMix);
   const setMasterMix = useLabStore((s) => s.setMasterMix);
-  const setMelody = useLabStore((s) => s.setMelody);
-  const setDrums = useLabStore((s) => s.setDrums);
 
   const meterRefs = useRef<Partial<Record<FxBusId, HTMLDivElement | null>>>({});
   const peakHold = useRef<Record<FxBusId, number>>({
@@ -251,14 +247,6 @@ export const MixView: React.FC = () => {
         {tracks.map((track) => {
           const strip = mix[track];
           const mutedBySolo = anySolo && !strip.solo;
-          const midiToggleable = track === 'melody' || track === 'drums';
-          const midiActive =
-            track === 'melody'
-              ? melodyEnabled
-              : track === 'drums'
-                ? drumsEnabled
-                : true;
-
           return (
             <article
               key={track}
@@ -272,22 +260,6 @@ export const MixView: React.FC = () => {
                   </button></h3>
                   <small>{trackMeta[track].ch}</small>
                 </div>
-                {midiToggleable ? (
-                  <button
-                    type="button"
-                    className="key strip-midi-btn"
-                    aria-pressed={midiActive}
-                    onClick={() =>
-                      track === 'melody'
-                        ? setMelody({ enabled: !melodyEnabled })
-                        : setDrums({ enabled: !drumsEnabled })
-                    }
-                  >
-                    {midiActive ? 'ON' : 'OFF'}
-                  </button>
-                ) : (
-                  <span className="strip-live-tag">MIDI ON</span>
-                )}
               </header>
 
               <BusInsertPills bus={track} chain={fxRack[track]} />

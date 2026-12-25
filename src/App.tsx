@@ -1,14 +1,11 @@
 import { useEffect } from 'react';
-import { BendView } from './components/BendView';
-import { Deck, MidiLabel } from './components/Deck';
+import { Browser } from './components/Browser';
+import { Dock } from './components/Dock';
 import { KeyboardPlayController } from './components/KeyboardPlayController';
-import { MixView } from './components/MixView';
 import { Oscilloscope } from './components/Oscilloscope';
-import { SynthView } from './components/SynthView';
+import { useLayout } from './components/layout';
 import { Timeline } from './components/Timeline';
 import { TransportBar } from './components/TransportBar';
-import { ViewBar } from './components/ViewBar';
-import { FxRackView } from './components/fx/FxRackView';
 import { audioEngine } from './engine/audioEngine';
 import { clearHistory, redo, undo } from './store/history';
 import { hydrateStoreFromUrl, STUDIO_CHANNELS, useLabStore } from './store/useLabStore';
@@ -18,10 +15,7 @@ const SPACE_CONTROLS =
   'button, a[href], summary, [role="slider"], [role="button"], [role="tab"], [role="option"], [role="menuitem"], [role="checkbox"], [role="switch"]';
 
 export function App() {
-  const channel = useLabStore((s) => s.activeChannel);
-  const view = useLabStore((s) => s.channelSubView);
-  const showDeck = channel !== 'mix' && view === 'main';
-  const keyPlay = useLabStore((s) => s.keyboardPlayEnabled);
+  const { dock, browser } = useLayout();
 
   useEffect(() => {
     if (hydrateStoreFromUrl()) clearHistory();
@@ -116,35 +110,18 @@ export function App() {
 
   return (
     <main className="console">
-      <i className="screw" />
-      <i className="screw" />
-      <i className="screw" />
-      <i className="screw" />
       <KeyboardPlayController />
       <TransportBar />
-      <div className="stage">
+      <div className="stage" data-hidden={dock === 'full'}>
+        {browser && (
+          <div className="stage-side">
+            <Browser />
+            <Oscilloscope />
+          </div>
+        )}
         <Timeline />
-        <Oscilloscope />
       </div>
-      <ViewBar />
-      <div className="dock">
-      {showDeck && <Deck key={channel} />}
-      {view === 'synth' && (channel === 'chords' || channel === 'bass' || channel === 'melody') &&
-        <SynthView key={channel} track={channel} />}
-      {view === 'bend' && channel === 'chords' && <BendView />}
-      {view === 'fx' && channel !== 'mix' && <FxRackView key={channel} selectedBus={channel} />}
-      {channel === 'mix' && <MixView />}
-      </div>
-      <footer>
-        <span>
-          <kbd>SPACE</kbd> Play / Stop
-        </span>
-        <span>{keyPlay ? 'KEY PLAY ON' : '1–6 Switch channel · L Loop · C Click'}</span>
-        <span>Ctrl+Z Undo · Ctrl+Y Redo</span>
-        {showDeck && channel === 'chords' && <span>Double-click pad to audition</span>}
-        <span>Drag knobs vertically · Double-click to reset</span>
-        <MidiLabel />
-      </footer>
+      <Dock />
     </main>
   );
 }

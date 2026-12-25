@@ -1,11 +1,12 @@
 import { create } from 'zustand';
-import { sectionBeats, sectionContent } from '../engine/song';
+import { songBeats } from '../engine/song';
 import type { SerializedLabState } from '../types/music';
 import { bendScopeOf, useLabStore, type LabState } from './useLabStore';
 
 const KEYS = [
   'slots',
   'customChordNotes',
+  'bassNotes',
   'melody',
   'drums',
   'drumKit',
@@ -65,9 +66,9 @@ function collectChanges(
 }
 
 // Arrangement and note edits arrive one at a time, never as a stream.
-const DISCRETE = /^(song|customChordNotes|melody\.notes)(\.|$)/;
+const DISCRETE = /^(song|customChordNotes|bassNotes|melody\.notes)(\.|$)/;
 const TYPED = /^(slots\.\d+\.symbol|activePresetId)$/;
-const SHARED_BEND = /^song\.sections\.\d+\.content\.bend/;
+const SHARED_BEND = /^song\.patterns\.\d+\.content\.bend/;
 const belongs = (path: string, gesturePaths: ReadonlySet<string>) =>
   gesturePaths.has(path) ||
   // The first move of a bend point creates the whole list of heights.
@@ -128,10 +129,7 @@ export function withoutHistory(change: () => void) {
 
 /** Playback positions are not undone, but they have to stay inside the restored song. */
 function clampPosition(target: Snapshot, { cursorBeat, loop }: LabState) {
-  const total = target.song.blocks.reduce(
-    (sum, b) => sum + sectionBeats(sectionContent(target, b.sectionId)),
-    0,
-  );
+  const total = songBeats(target.song);
   const end = Math.min(loop.end, total);
   return {
     cursorBeat: cursorBeat < total ? cursorBeat : Math.max(0, total - 1),
@@ -149,15 +147,9 @@ function restore(target: Snapshot) {
         ? s.selectedSlotId
         : target.slots[0].id,
       activePadBank: target.slots.length > 8 ? s.activePadBank : 0,
-      selectedBlockId: target.song.blocks.some(
-        (b) => b.id === s.selectedBlockId && b.sectionId === target.song.activeId,
-      )
-        ? s.selectedBlockId
-        : (
-            target.song.blocks.find(
-              (b) => b.sectionId === target.song.activeId,
-            ) ?? target.song.blocks[0]
-          ).id,
+      selectedClipIds: s.selectedClipIds.filter((id) =>
+        target.song.clips.some((c) => c.id === id),
+      ),
     })),
   );
   gesture = { paths: new Set(), time: 0 };
