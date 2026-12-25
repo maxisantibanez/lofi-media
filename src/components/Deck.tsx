@@ -11,8 +11,9 @@ import { melodyPhrase } from '../engine/melodyEngine';
 import { PianoRoll } from './PianoRoll';
 import { Generator } from './Generator';
 import { InstrumentSelect } from './Library';
+import { useTrack } from './useTrack';
 import { resolveProgression } from '../engine/voiceLeading';
-import { useLabStore } from '../store/useLabStore';
+import { channelKind, useLabStore } from '../store/useLabStore';
 import { BASS_STYLES, type Melody } from '../types/music';
 import { ChordEditor } from './ChordEditor';
 import { ChordGrid } from './ChordGrid';
@@ -21,7 +22,7 @@ import { KnobControl } from './KnobControl';
 import './deck.css';
 
 export function Deck() {
-  const channel = useLabStore((s) => s.activeChannel);
+  const channel = useLabStore((s) => channelKind(s.song, s.activeChannel));
   const view = useLabStore((s) => s.channelSubView);
   switch (channel) {
     case 'chords':
@@ -55,6 +56,7 @@ export function Deck() {
 }
 
 function BassDeck() {
+  const track = useTrack('bass');
   const style = useLabStore((s) => s.bassStyle);
   const drawn = useLabStore((s) => !!s.bassNotes);
   const setBassStyle = useLabStore((s) => s.setBassStyle);
@@ -89,7 +91,7 @@ function BassDeck() {
         <div className="fields">
           <label>
             Instrument
-            <InstrumentSelect track="bass" label="Bass instrument" />
+            <InstrumentSelect track={track} label="Bass instrument" />
           </label>
         </div>
       </section>
@@ -113,7 +115,8 @@ const SCALE_PILLS: ReadonlyArray<{
 
 function MelodyDeck() {
   const melody = useLabStore((s) => s.melody);
-  const activeInstrumentLabel = useLabStore((s) => s.synths.melody.name);
+  const track = useTrack('melody');
+  const activeInstrumentLabel = useLabStore((s) => s.synths[track].name);
   const slots = useLabStore((s) => s.slots);
   const key = useLabStore((s) => s.key);
   const vl = useLabStore((s) => s.voiceLeading);
@@ -247,7 +250,7 @@ function MelodyDeck() {
               <div className="fields">
                 <label>
                   Instrument
-                  <InstrumentSelect track="melody" label="Instrument" />
+                  <InstrumentSelect track={track} label="Instrument" />
                 </label>
               </div>
               <div className="fields">

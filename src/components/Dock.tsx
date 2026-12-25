@@ -1,5 +1,5 @@
 import { useRef } from 'react';
-import { useLabStore } from '../store/useLabStore';
+import { channelKind, useLabStore } from '../store/useLabStore';
 import { BendView } from './BendView';
 import { Deck } from './Deck';
 import { FxRack } from './FxRack';
@@ -12,6 +12,7 @@ import { ViewBar } from './ViewBar';
 /** Editor of the selected track, under the arrangement. */
 export function Dock() {
   const channel = useLabStore((s) => s.activeChannel);
+  const kind = useLabStore((s) => channelKind(s.song, s.activeChannel));
   const view = useLabStore((s) => s.channelSubView);
   const { dock, dockHeight } = useLayout();
   const drag = useRef<{ y: number; height: number } | null>(null);
@@ -55,15 +56,15 @@ export function Dock() {
       />
       <ViewBar />
       {dock !== 'closed' && (
-        <div className="dock" data-view={channel === 'mix' ? 'mix' : view}>
-          {channel !== 'mix' && (view === 'main' || view === 'roll') && (
+        <div className="dock" data-view={kind === 'mix' ? 'mix' : view}>
+          {kind !== 'mix' && (view === 'main' || view === 'roll') && (
             <Deck key={channel} />
           )}
           {view === 'synth' &&
-            (channel === 'chords' || channel === 'bass' || channel === 'melody') && (
+            (kind === 'chords' || kind === 'bass' || kind === 'melody') && (
               <SynthView key={channel} track={channel} />
             )}
-          {view === 'bend' && channel === 'chords' && <BendView />}
+          {view === 'bend' && kind === 'chords' && <BendView />}
           {view === 'feel' && channel === 'master' && <FxRack />}
           {view === 'fx' && channel !== 'mix' && (
             <FxRackView key={channel} selectedBus={channel} />

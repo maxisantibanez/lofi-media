@@ -255,3 +255,11 @@
     gap: 5px;
   }
 }
+
+/* A finger scrolls the grid and drags the notes. */
+.roll-grid {
+  touch-action: pan-x pan-y;
+}
+.roll-grid[data-pan='false'] [data-note] {
+  touch-action: none;
+}

@@ -1,16 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { audioEngine } from '../engine/audioEngine';
-import { findPattern } from '../engine/song';
+import { findPattern, tracksOf } from '../engine/song';
 import { renamePattern } from '../store/songActions';
 import {
   CHANNEL_VIEWS,
-  STUDIO_CHANNELS,
+  channelKind,
+  shortcutChannels,
   useLabStore,
   type ChannelSubView,
-  type StudioChannel,
+  type ChannelKind,
 } from '../store/useLabStore';
-import { FX_BUS_IDS } from '../types/fx';
-import { tracks } from '../types/music';
 import { showEditor, useLayout } from './layout';
 import { NameField } from './Menu';
 
@@ -22,7 +21,7 @@ const LABELS: Record<ChannelSubView, string> = {
   feel: 'Feel & tone',
   fx: 'Effects',
 };
-const MAIN_LABELS: Partial<Record<StudioChannel, string>> = {
+const MAIN_LABELS: Partial<Record<ChannelKind, string>> = {
   chords: 'Chords',
   bass: 'Line',
   melody: 'Melody',
@@ -39,44 +38,55 @@ export function ViewBar() {
   const masterMuted = useLabStore((s) => s.masterMix.muted);
   const keyPlay = useLabStore((s) => s.keyboardPlayEnabled);
   const bending = useLabStore((s) => s.bend.enabled);
-  const open = useLabStore((s) =>
-    channel === 'master' || channel === 'mix'
+  const song = useLabStore((s) => s.song);
+  const kind = channelKind(song, channel) ?? 'mix';
+  const open =
+    kind === 'master' || kind === 'mix'
       ? null
-      : findPattern(s.song, s.song.active[channel]),
-  );
+      : findPattern(song, song.active[kind]);
+  const channels = [
+    ...tracksOf(song),
+    { id: 'master', name: 'Master', kind: 'master' },
+    { id: 'mix', name: 'Mix', kind: 'mix' },
+  ];
+  const numbers = shortcutChannels(song);
   const uses = useLabStore((s) =>
     open ? s.song.clips.filter((c) => c.patternId === open.id).length : 0,
   );
   const dock = useLayout((s) => s.dock);
   const [renaming, setRenaming] = useState(false);
-  const solo = tracks.some((track) => mix[track].solo);
+  const solo = Object.values(mix).some((strip) => strip.solo);
+  const tabs = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    tabs.current
+      ?.querySelector('[aria-pressed="true"]')
+      ?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [channel]);
   const lamps = useRef(new Map<string, HTMLElement>());
 
   useEffect(() => {
     // Meter the buses without subscribing React to the playhead or audio frames.
     const timer = window.setInterval(() => {
       if (document.hidden) return;
-      for (const bus of FX_BUS_IDS) {
-        const lamp = lamps.current.get(bus);
-        if (lamp) lamp.toggleAttribute('data-signal', audioEngine.getBusLevel(bus) > 0.003);
+      for (const [bus, lamp] of lamps.current) {
+        lamp.toggleAttribute('data-signal', audioEngine.getBusLevel(bus) > 0.003);
       }
     }, 80);
     return () => window.clearInterval(timer);
   }, []);
 
-  return (
-    <div className="view-bar" role="navigation" aria-label="Studio navigation">
-      <div className="view-tabs" role="group" aria-label="Channels">
-        {STUDIO_CHANNELS.map((id, index) => {
+  const tab = ({ id, name, kind: type }: (typeof channels)[number]) => {
+          const index = numbers.indexOf(id);
+          const label = name.toUpperCase();
           const muted = id === 'master' ? masterMuted :
             id !== 'mix' && (mix[id].muted || (solo && !mix[id].solo));
           const count = id === 'mix' ? null : rack[id].filter((fx) => fx.enabled).length;
-          const shortcut = keyPlay ? undefined : String(index + 1);
+          const shortcut = keyPlay || index > 8 ? undefined : String(index + 1);
           return (
             <button type="button" className="view-tab" key={id}
-              aria-label={id.toUpperCase()} aria-pressed={channel === id}
-              aria-keyshortcuts={shortcut} data-channel={id} data-muted={muted}
-              title={`${id.toUpperCase()}${muted ? ' · Muted' : ''}${count === null ? '' : ` · ${count} active FX`}${shortcut ? ` [${shortcut}]` : ''}`}
+              aria-label={label} aria-pressed={channel === id}
+              aria-keyshortcuts={shortcut} data-channel={id} data-track={type} data-muted={muted}
+              title={`${label}${muted ? ' · Muted' : ''}${count === null ? '' : ` · ${count} active FX`}${shortcut ? ` [${shortcut}]` : ''}`}
               onClick={() => {
                 // The tab of the editor on screen also closes it.
                 if (id === channel && dock !== 'closed') useLayout.setState({ dock: 'closed' });
@@ -87,11 +97,17 @@ export function ViewBar() {
                 if (el) lamps.current.set(id, el);
                 else lamps.current.delete(id);
               }} />}
-              {id.toUpperCase()}
+              {label}
               {count !== null && <em className="view-badge">{count}</em>}
             </button>
           );
-        })}
+  };
+
+  return (
+    <div className="view-bar" role="navigation" aria-label="Studio navigation">
+      <div className="view-channels" role="group" aria-label="Channels" ref={tabs}>
+        <div className="view-tabs">{channels.slice(0, -2).map(tab)}</div>
+        <div className="view-tabs">{channels.slice(-2).map(tab)}</div>
       </div>
       {open && dock !== 'closed' && (
         <div className="view-pattern">
@@ -115,12 +131,12 @@ export function ViewBar() {
         </div>
       )}
       {channel !== 'mix' && dock !== 'closed' && (
-        <div className="view-modes" role="group" aria-label={`${channel} modes`}>
-          {CHANNEL_VIEWS[channel].map((mode) => (
+        <div className="view-modes" role="group" aria-label={`${kind} modes`}>
+          {CHANNEL_VIEWS[kind].map((mode) => (
             <button type="button" className="view-tab" key={mode}
               aria-pressed={view === mode} onClick={() => selectView(mode)}>
               {mode === 'bend' && <i data-signal={bending ? '' : undefined} />}
-              {(mode === 'main' && MAIN_LABELS[channel]) || LABELS[mode]}
+              {(mode === 'main' && MAIN_LABELS[kind]) || LABELS[mode]}
             </button>
           ))}
         </div>

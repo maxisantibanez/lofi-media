@@ -63,6 +63,7 @@ export class DustyKit {
   constructor(
     private output: Tone.Gain,
     kit = DEFAULT_KIT,
+    private track = 'drums',
   ) {
     this.kick.chain(this.low, output);
     this.body.connect(output);
@@ -180,7 +181,7 @@ export class DustyKit {
       if (this.disposed || this.pending.get(channel) !== url) return;
       this.samples.set(channel, sample);
       useLabStore.setState((s) => ({
-        sampleNames: { ...s.sampleNames, [channel]: file.name },
+        sampleNames: { ...s.sampleNames, [`${this.track}:${channel}`]: file.name },
       }));
     } finally {
       if (this.pending.get(channel) === url) this.pending.delete(channel);
@@ -193,7 +194,13 @@ export class DustyKit {
     this.pending.clear();
     for (const channel of this.samples.keys()) this.cut(channel, Tone.now());
     this.samples.clear();
-    useLabStore.setState({ sampleNames: {} });
+    useLabStore.setState((s) => ({
+      sampleNames: Object.fromEntries(
+        Object.entries(s.sampleNames).filter(
+          ([key]) => !key.startsWith(`${this.track}:`),
+        ),
+      ),
+    }));
   }
 
   stop() {

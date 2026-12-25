@@ -243,11 +243,11 @@ button.shelf-add:hover {
 .tl-grid {
   position: relative;
   display: grid;
-  grid-template: 24px 21px minmax(208px, 1fr) / var(--heads) minmax(0, 1fr);
+  grid-template: 24px 21px minmax(calc(var(--lanes) * 52px + 30px), 1fr) / var(--heads) minmax(0, 1fr);
   min-height: 100%;
 }
 .tl-grid[data-automation='true'] {
-  grid-template-rows: 24px 21px minmax(208px, 1fr) 70px;
+  grid-template-rows: 24px 21px minmax(calc(var(--lanes) * 52px + 30px), 1fr) 70px;
 }
 .tl-corner,
 .tl-heads,
@@ -347,13 +347,13 @@ button.shelf-add:hover {
 .tl-heads,
 .tl-lanes {
   display: grid;
-  grid-template-rows: repeat(4, minmax(52px, 1fr));
+  grid-template-rows: repeat(var(--lanes), minmax(52px, 1fr)) 30px;
   /* Very tall lanes only spread the clips apart. */
-  max-height: 640px;
+  max-height: calc(var(--lanes) * 120px + 30px);
 }
 .track-head {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 24px 24px;
+  grid-template-columns: minmax(0, 1fr) 14px 23px 23px;
   align-content: center;
   align-items: center;
   gap: 3px 4px;
@@ -406,7 +406,10 @@ button.shelf-add:hover {
   color: #2d1a00;
 }
 .tl-lanes {
-  touch-action: none;
+  /* A finger scrolls; it drags only what is selected. */
+  touch-action: pan-x pan-y;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 .tl-lane {
   position: relative;
@@ -976,14 +979,20 @@ button.shelf-add:hover {
     grid-template-columns: 1fr 1fr;
     padding-right: 5px;
   }
+  .track-more {
+    grid-area: 1 / 2;
+    justify-self: end;
+    width: 26px;
+  }
   .track-name {
-    grid-column: 1 / -1;
+    grid-area: 1 / 1 / 2 / 3;
+    padding-right: 22px;
   }
   .track-name small,
   .track-head input {
     display: none;
   }
-  .track-ms:nth-of-type(2) {
+  .track-ms.mute {
     margin-left: 9px;
   }
   .tl-corner {
@@ -1133,5 +1142,144 @@ button.shelf-add:hover {
     width: 100%;
     overflow-x: auto;
     scrollbar-width: none;
+  }
+}
+
+/* Added tracks */
+.track-more {
+  display: grid;
+  place-items: center;
+  height: 24px;
+  border-radius: 4px;
+  color: var(--ink);
+}
+.track-more:hover {
+  background: #ffffff1c;
+  color: var(--paper);
+}
+.track-more path {
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+}
+.track-add {
+  padding-left: 17px;
+  text-align: left;
+  color: var(--led);
+  font: 600 12px Space;
+}
+.track-add:hover:not(:disabled) {
+  background: #2f343a;
+}
+.track-add:disabled {
+  color: #82888d;
+}
+.track-head .name-field {
+  margin-left: 9px;
+  width: calc(100% - 9px);
+}
+.clip[data-selected='true'] > button {
+  touch-action: none;
+}
+.view-channels {
+  display: flex;
+  min-width: 0;
+}
+.dock-panel .view-tabs {
+  flex-shrink: 0;
+  margin: 0;
+}
+.dock-panel .view-tabs:first-child {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.dock-panel .view-modes,
+.dock-size {
+  flex-shrink: 0;
+}
+.view-pattern {
+  flex: 0 1 auto;
+  overflow: hidden;
+}
+@media (max-width: 990px) {
+  .dock-panel .view-channels {
+    order: -2;
+    flex: 1 0 200px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .dock-panel .view-tabs,
+  .dock-panel .view-tabs:first-child {
+    flex: none;
+    overflow: visible;
+  }
+}
+.dock-panel .view-tab {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+/* Fingers need larger targets than a pointer. */
+@media (pointer: coarse) {
+  .clip[data-selected='true'] > button::before,
+  .clip[data-selected='true'] > button::after {
+    width: 12px;
+    background: #ffffff59;
+  }
+  .dock-grip {
+    top: -13px;
+    height: 20px;
+  }
+  .dock-grip::after {
+    content: '';
+    position: absolute;
+    top: 8px;
+    left: calc(50% - 20px);
+    width: 40px;
+    height: 4px;
+    border-radius: 2px;
+    background: #868c92;
+  }
+  .lane-dot::before {
+    content: '';
+    position: absolute;
+    inset: -13px;
+  }
+  .track-ms,
+  .track-more {
+    height: 27px;
+  }
+  .shelf-add {
+    width: 42px;
+  }
+  .shelf header button {
+    height: 32px;
+  }
+  .menu button {
+    padding-block: 11px;
+  }
+  .menu kbd {
+    display: none;
+  }
+}
+@media (max-width: 990px) {
+  .dock {
+    display: flex;
+    flex-direction: column;
+  }
+  .dock > * {
+    flex: none;
+  }
+  .dock > .pads .sequence {
+    height: auto;
+    min-height: min-content;
+  }
+}
+@media (max-width: 990px) {
+  .dock .bend,
+  .dock .mix-console {
+    height: auto;
   }
 }

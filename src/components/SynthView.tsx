@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { InstrumentSelect, Library } from './Library';
 import { audioEngine } from '../engine/audioEngine';
 import { useLabStore } from '../store/useLabStore';
-import type { SynthTrackId } from '../types/fx';
 import {
   FILTER_TYPES,
   LFO_MODES,
@@ -87,7 +86,7 @@ const hzFmt = (v: number) =>
 const secFmt = (v: number) =>
   v < 0.1 ? `${Math.round(v * 1000)}ms` : `${v.toFixed(2)}s`;
 
-export const SynthView: React.FC<{ track: SynthTrackId }> = ({ track }) => {
+export const SynthView: React.FC<{ track: string }> = ({ track }) => {
   const patch = useLabStore((s) => s.synths[track]);
   const resetSynthPatch = useLabStore((s) => s.resetSynthPatch);
   const updateSynthPatch = useLabStore((s) => s.updateSynthPatch);

@@ -26,31 +26,44 @@ export class FxChainEngine {
   private disposed = false;
 
   constructor() {
-    for (const bus of FX_BUS_IDS) {
-      const input = new Tone.Gain(1);
-      const output = new Tone.Gain(1);
-      input.connect(output);
-      this.chains.set(bus, {
-        input,
-        output,
-        nodes: new Map(),
-        order: [],
-        automated: new Map(),
-      });
-    }
+    for (const bus of FX_BUS_IDS) this.ensure(bus);
+  }
+
+  private ensure(bus: FxBusId): BusChain {
+    const known = this.chains.get(bus);
+    if (known) return known;
+    const input = new Tone.Gain(1);
+    const output = new Tone.Gain(1);
+    input.connect(output);
+    const chain: BusChain = {
+      input,
+      output,
+      nodes: new Map(),
+      order: [],
+      automated: new Map(),
+    };
+    this.chains.set(bus, chain);
+    return chain;
+  }
+
+  removeBus(bus: FxBusId): void {
+    const chain = this.chains.get(bus);
+    if (!chain) return;
+    this.chains.delete(bus);
+    this.disposeChain(chain);
   }
 
   getBusInput(bus: FxBusId): Tone.Gain {
-    return this.chains.get(bus)!.input;
+    return this.ensure(bus).input;
   }
 
   getBusOutput(bus: FxBusId): Tone.Gain {
-    return this.chains.get(bus)!.output;
+    return this.ensure(bus).output;
   }
 
   syncAll(fxRack: FxRackState, bpm: number): void {
     if (this.disposed) return;
-    for (const bus of FX_BUS_IDS) {
+    for (const bus of this.chains.keys()) {
       this.syncBus(bus, fxRack[bus] ?? [], bpm);
     }
   }
@@ -232,26 +245,28 @@ export class FxChainEngine {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    for (const chain of this.chains.values()) {
-      safeDisconnect(chain.input);
-      safeDisconnect(chain.output);
-      for (const node of chain.nodes.values()) {
-        safeDisconnect(node.output);
-        node.dispose();
-      }
-      chain.nodes.clear();
-      chain.order = [];
-      try {
-        chain.input.dispose();
-      } catch {
-        // ignore mock dispose issues
-      }
-      try {
-        chain.output.dispose();
-      } catch {
-        // ignore mock dispose issues
-      }
-    }
+    for (const chain of this.chains.values()) this.disposeChain(chain);
     this.chains.clear();
+  }
+
+  private disposeChain(chain: BusChain): void {
+    safeDisconnect(chain.input);
+    safeDisconnect(chain.output);
+    for (const node of chain.nodes.values()) {
+      safeDisconnect(node.output);
+      node.dispose();
+    }
+    chain.nodes.clear();
+    chain.order = [];
+    try {
+      chain.input.dispose();
+    } catch {
+      // ignore mock dispose issues
+    }
+    try {
+      chain.output.dispose();
+    } catch {
+      // ignore mock dispose issues
+    }
   }
 }

@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { songBeats } from '../engine/song';
 import type { SerializedLabState } from '../types/music';
-import { bendScopeOf, useLabStore, type LabState } from './useLabStore';
+import { bendScopeOf, keepChannel, useLabStore, type LabState } from './useLabStore';
 
 const KEYS = [
   'slots',
@@ -119,11 +119,12 @@ useLabStore.subscribe((state, previous) => {
 
 /** Runs a change that is navigation rather than an edit. */
 export function withoutHistory(change: () => void) {
+  const before = paused;
   paused = true;
   try {
     change();
   } finally {
-    paused = false;
+    paused = before;
   }
 }
 
@@ -142,6 +143,7 @@ function restore(target: Snapshot) {
     useLabStore.setState((s) => ({
       ...target,
       ...clampPosition(target, s),
+      ...keepChannel(s, target.song),
       bendScope: s.bendScope === 'song' ? bendScopeOf(target) : s.bendScope,
       selectedSlotId: target.slots.some((slot) => slot.id === s.selectedSlotId)
         ? s.selectedSlotId

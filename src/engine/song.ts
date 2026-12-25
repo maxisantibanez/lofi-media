@@ -1,5 +1,6 @@
 import {
   tracks,
+  type AddedTrack,
   type AutomationPoint,
   type Bend,
   type ChordSlot,
@@ -19,6 +20,7 @@ import { resolveProgression } from './voiceLeading';
 
 export const MAX_PATTERNS = 256;
 export const MAX_CLIPS = 2048;
+export const MAX_ADDED_TRACKS = 12;
 /** 1024 bars. */
 export const MAX_SONG_BEATS = 4096;
 
@@ -40,6 +42,35 @@ export const trackContent = (
   Object.fromEntries(
     TRACK_KEYS[track].map((key) => [key, state[key] ?? null]),
   );
+
+export interface TrackInfo extends AddedTrack {
+  readonly added: boolean;
+}
+const BUILT_IN: readonly TrackInfo[] = tracks.map((kind) => ({
+  id: kind,
+  kind,
+  name: kind[0].toUpperCase() + kind.slice(1),
+  added: false,
+}));
+/** Every track of a song, from top to bottom. */
+export const tracksOf = (song: Pick<Song, 'tracks'>): readonly TrackInfo[] =>
+  song.tracks?.length
+    ? [...BUILT_IN, ...song.tracks.map((t) => ({ ...t, added: true }))]
+    : BUILT_IN;
+export const findTrack = (song: Pick<Song, 'tracks'>, id: string) =>
+  tracksOf(song).find((t) => t.id === id);
+
+/** Id of the track that a clip plays on. */
+export const clipTrack = (song: Song, clip: Clip): string =>
+  clip.track ?? findPattern(song, clip.patternId).track;
+
+/** Pattern that a track works on: the one a click adds, and the one that loops. */
+export function openPatternId(song: Song, track: TrackInfo): string {
+  const id = song.opens?.[track.id];
+  return id && song.patterns.some((p) => p.id === id)
+    ? id
+    : song.active[track.kind];
+}
 
 export const findPattern = (song: Song, id: string): Pattern =>
   song.patterns.find((p) => p.id === id)!;
@@ -86,20 +117,26 @@ export interface TickPlace {
   readonly patternId: string;
   /** Sixteenth inside the pattern. */
   readonly step: number;
+  /** Chord tracks only. */
+  readonly bend?: Bend;
+  readonly slotIndex?: number;
+}
+export interface DrumPlace {
+  readonly track: string;
+  readonly drums: Drums;
+  readonly step: number;
+  readonly bar: number;
+  /** Set on the last sixteenths of a clip that ends with a fill. */
+  readonly fill: FillStep | false;
 }
 export interface TimelineTick {
   readonly notes: readonly ScheduledNote[];
-  readonly drums: {
-    readonly drums: Drums;
-    readonly step: number;
-    readonly bar: number;
-    /** Set on the last sixteenths of a clip that ends with a fill. */
-    readonly fill: FillStep | false;
-  } | null;
+  readonly drums: readonly DrumPlace[];
+  /** Of the chords that lead: the topmost chord track that plays here. */
   readonly bend: Bend;
   readonly slotIndex: number;
-  /** What every track is playing here. */
-  readonly at: Readonly<Partial<Record<Track, TickPlace>>>;
+  /** What every track is playing here, by track id. */
+  readonly at: Readonly<Record<string, TickPlace>>;
 }
 export interface Timeline {
   readonly ticks: readonly TimelineTick[];
@@ -109,9 +146,11 @@ export interface Timeline {
 type Draft = {
   -readonly [K in keyof TimelineTick]: K extends 'notes'
     ? ScheduledNote[]
-    : K extends 'at'
-      ? Partial<Record<Track, TickPlace>>
-      : TimelineTick[K];
+    : K extends 'drums'
+      ? DrumPlace[]
+      : K extends 'at'
+        ? Record<string, TickPlace>
+        : TimelineTick[K];
 };
 
 /** Calls back with the start of every repetition of a pattern that a clip touches. */
@@ -126,6 +165,32 @@ function eachRepeat(
     visit(at, repeat++);
 }
 
+/** The chords that bass and melody follow: upper tracks lead, lower ones fill their gaps. */
+function leadingClips(song: Song, clips: readonly Clip[]): Clip[] {
+  const out: Clip[] = [];
+  for (const { id, kind } of tracksOf(song)) {
+    if (kind !== 'chords') continue;
+    for (const clip of clips.filter((c) => clipTrack(song, c) === id)) {
+      let parts = [{ start: clip.start, end: clipEnd(clip) }];
+      for (const taken of out)
+        parts = parts.flatMap(({ start, end }) =>
+          [
+            { start, end: Math.min(end, taken.start) },
+            { start: Math.max(start, clipEnd(taken)), end },
+          ].filter((part) => part.start < part.end),
+        );
+      for (const { start, end } of parts)
+        out.push({
+          ...clip,
+          start,
+          length: end - start,
+          offset: (clip.offset ?? 0) + start - clip.start,
+        });
+    }
+  }
+  return out.sort((a, b) => a.start - b.start);
+}
+
 /** Chords over the whole song. Where no clip plays, the open pattern lends its harmony. */
 function harmony(
   state: SerializedLabState,
@@ -133,6 +198,11 @@ function harmony(
   total: number,
 ): ResolvedChord[] {
   const out: ResolvedChord[] = [];
+  const open = findPattern(
+    state.song,
+    openPatternId(state.song, findTrack(state.song, 'chords')!),
+  );
+  const { slots: openSlots } = patternContent(state, open);
   const lay = (clip: Clip, slots: readonly ChordSlot[]) => {
     const chords = resolveProgression(slots, state.voiceLeading);
     eachRepeat(clip, chordBeats(slots), (base) => {
@@ -155,7 +225,7 @@ function harmony(
   let at = 0;
   const gap = (end: number) => {
     if (end > at)
-      lay({ id: '', patternId: '', start: at, length: end - at }, state.slots);
+      lay({ id: '', patternId: '', start: at, length: end - at }, openSlots);
   };
   for (const clip of clips) {
     gap(clip.start);
@@ -181,33 +251,37 @@ export function compileTimeline(
     total = songBeats(song);
     clips = [...song.clips].sort((a, b) => a.start - b.start);
   } else {
-    // The open patterns together, as long as the longest of them.
-    const open = tracks.map((t) => findPattern(song, song.active[t]));
-    total = Math.max(...open.map((p) => patternBeats(state, p)));
-    clips = open.map((p) => ({
-      id: `open-${p.id}`,
-      patternId: p.id,
+    // What every track works on, together, as long as the longest of them.
+    const open = tracksOf(song).map((track) => ({
+      track,
+      pattern: findPattern(song, openPatternId(song, track)),
+    }));
+    total = Math.max(...open.map((o) => patternBeats(state, o.pattern)));
+    clips = open.map(({ track, pattern }) => ({
+      id: `open-${track.id}-${pattern.id}`,
+      patternId: pattern.id,
+      ...(track.added ? { track: track.id } : {}),
       start: 0,
       length: total,
     }));
   }
   const ticks: Draft[] = Array.from({ length: Math.round(total * 4) }, () => ({
     notes: [],
-    drums: null,
+    drums: [],
     bend: defaultBend,
     slotIndex: -1,
     at: {},
   }));
   const beatSec = 60 / bpm;
-  const trackOf = (clip: Clip) => findPattern(song, clip.patternId).track;
   // A muted chord clip keeps guiding the bass and the melody.
-  const chordClips = clips.filter((c) => trackOf(c) === 'chords');
+  const chordClips = leadingClips(song, clips);
   const chords = harmony(state, chordClips, total);
 
   clips.forEach((clip, clipIndex) => {
     if (clip.muted) return;
     const pattern = findPattern(song, clip.patternId);
     const { track } = pattern;
+    const id = clipTrack(song, clip);
     const content = patternContent(state, pattern);
     const beats = patternBeats(state, pattern);
     const end = clipEnd(clip);
@@ -220,6 +294,7 @@ export function compileTimeline(
         durationBeats: Math.min(note.durationBeats, left),
         durationSec: Math.min(note.durationSec, left * beatSec),
         clipId: clip.id,
+        trackId: id,
       });
     };
     // Every clip and repetition is played a little differently, but always the same way.
@@ -239,8 +314,12 @@ export function compileTimeline(
       const tick = ticks[Math.round(clip.start * 4) + i];
       if (!tick) break;
       const step = (i + Math.round((clip.offset ?? 0) * 4)) % (beats * 4);
-      tick.at[track] = { clipId: clip.id, patternId: pattern.id, step };
-      if (track === 'chords') tick.bend = content.bend;
+      tick.at[id] = {
+        clipId: clip.id,
+        patternId: pattern.id,
+        step,
+        ...(track === 'chords' ? { bend: content.bend, slotIndex: -1 } : {}),
+      };
     }
 
     if (track === 'chords') {
@@ -261,7 +340,10 @@ export function compileTimeline(
             const beat = base + chord.startBeat + i / 4;
             const tick = ticks[Math.round(beat * 4)];
             if (tick && beat >= clip.start && beat < end)
-              tick.slotIndex = resolved.indexOf(chord);
+              tick.at[id] = {
+                ...tick.at[id],
+                slotIndex: resolved.indexOf(chord),
+              };
           }
       });
       return;
@@ -278,12 +360,13 @@ export function compileTimeline(
         const tick = ticks[first + i];
         if (!tick) break;
         const step = i + Math.round((clip.offset ?? 0) * 4);
-        tick.drums = {
+        tick.drums.push({
+          track: id,
           drums: content.drums,
           step,
           bar: Math.floor(first / 16) + Math.floor(step / 16),
           fill: !!clip.fill && i >= fillFrom && { variant, column: i - fillFrom },
-        };
+        });
       }
       return;
     }
@@ -322,6 +405,14 @@ export function compileTimeline(
     for (const note of steps.flat())
       if (note.track === track) put(note, clip.start + note.startBeat);
   });
+
+  const chordTracks = tracksOf(song).filter((t) => t.kind === 'chords');
+  for (const tick of ticks) {
+    const lead = chordTracks.find((t) => tick.at[t.id]);
+    if (!lead) continue;
+    tick.bend = tick.at[lead.id].bend!;
+    tick.slotIndex = tick.at[lead.id].slotIndex!;
+  }
 
   return {
     ticks,

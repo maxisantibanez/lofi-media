@@ -1,15 +1,15 @@
-import type { FxBusId } from '../types/fx';
 import {
-  tracks,
   type AutomationPoint,
   type SerializedLabState,
+  type Song,
 } from '../types/music';
 import { MAX_BEND_DEPTH } from './bend';
 import { FX_PLUGINS } from './fx/fxRegistry';
+import { tracksOf } from './song';
 
 /** Lane keys: `vol:<bus>`, `pan:<track>`, `bend:depth` or `fx:<bus>:<param>:<instance id>`. */
 export const AUTOMATION_KEY =
-  /^(vol:(chords|bass|melody|drums|master)|pan:(chords|bass|melody|drums)|bend:depth|fx:(chords|bass|melody|drums|master):\w+:.{1,64})$/;
+  /^((vol|pan):[\w-]{1,48}|bend:depth|fx:[\w-]{1,48}:\w+:.{1,64})$/;
 
 export interface AutomationTarget {
   readonly key: string;
@@ -25,12 +25,19 @@ export interface AutomationTarget {
 const percent = (v: number) => `${Math.round(v * 100)}%`;
 
 export function automationTargets(
-  state: Pick<SerializedLabState, 'mix' | 'masterMix' | 'fxRack' | 'bend'>,
+  state: Pick<SerializedLabState, 'mix' | 'masterMix' | 'fxRack' | 'bend'> & {
+    readonly song: Pick<Song, 'tracks'>;
+  },
 ): AutomationTarget[] {
-  const targets: AutomationTarget[] = tracks.map((track) => ({
+  const all = tracksOf(state.song).map(({ id, name, added }) => ({
+    track: id,
+    name: added ? name : id,
+  }));
+  const names = new Map(all.map(({ track, name }) => [track, name]));
+  const targets: AutomationTarget[] = all.map(({ track, name }) => ({
     key: `vol:${track}`,
     group: 'Volume',
-    label: `${track} volume`,
+    label: `${name} volume`,
     min: 0,
     max: 1,
     value: state.mix[track].volume,
@@ -46,10 +53,10 @@ export function automationTargets(
       value: state.masterMix.volume,
       format: percent,
     },
-    ...tracks.map((track) => ({
+    ...all.map(({ track, name }) => ({
       key: `pan:${track}`,
       group: 'Pan',
-      label: `${track} pan`,
+      label: `${name} pan`,
       min: -1,
       max: 1,
       value: state.mix[track].pan,
@@ -69,6 +76,7 @@ export function automationTargets(
     },
   );
   for (const [bus, chain] of Object.entries(state.fxRack)) {
+    const name = names.get(bus) ?? bus;
     for (const inst of chain) {
       const meta = FX_PLUGINS[inst.type];
       for (const def of meta.params) {
@@ -77,8 +85,8 @@ export function automationTargets(
         if (inst.type === 'lofi-reverb' && def.key !== 'mix') continue;
         targets.push({
           key: `fx:${bus}:${def.key}:${inst.id}`,
-          group: `${bus} FX`,
-          label: `${bus} ${meta.shortName} ${def.label}`,
+          group: `${name} FX`,
+          label: `${name} ${meta.shortName} ${def.label}`,
           min: def.min,
           max: def.max,
           scale: def.scale,
@@ -125,5 +133,5 @@ export function automationAt(
 
 export function parseFxKey(key: string) {
   const [, bus, param, ...id] = key.split(':');
-  return { bus: bus as FxBusId, param, id: id.join(':') };
+  return { bus, param, id: id.join(':') };
 }

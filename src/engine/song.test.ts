@@ -79,7 +79,7 @@ describe('clips', () => {
     expect(ticks[16].slotIndex).toBe(1);
     expect(heard('melody', 16, 32)).toEqual([]);
     expect(heard('melody', 32, 48).length).toBeGreaterThan(0);
-    expect(ticks[0].drums).toBeNull();
+    expect(ticks[0].drums).toEqual([]);
     const before = heard('bass', 32, 48);
     toggleClipMute([clipAt('melody', 32).id]);
     expect(heard('melody', 32, 48)).toEqual([]);
@@ -401,7 +401,7 @@ describe('clip fills', () => {
     return compileTimeline(state(), 'song')
       .ticks.slice(start, start + lengths[target] * 4)
       .map((tick) => {
-        const { drums, step, bar, fill } = tick.drums!;
+        const { drums, step, bar, fill } = tick.drums[0];
         return drumHits(drums, step, 82, { bar, fill, seed: 5 }).map((h) => [
           h.channel,
           h.velocity,

@@ -4,7 +4,7 @@ import { FX_PLUGINS } from '../engine/fx/fxRegistry';
 import { clamp } from '../engine/fx/dspUtils';
 import { defaultMix, useLabStore } from '../store/useLabStore';
 import type { FxBusId, FxInstance } from '../types/fx';
-import { tracks, type Track } from '../types/music';
+import { tracksOf } from '../engine/song';
 import { KnobControl } from './KnobControl';
 import './mixView.css';
 
@@ -189,31 +189,23 @@ export const MixView: React.FC = () => {
   const setMasterMix = useLabStore((s) => s.setMasterMix);
 
   const meterRefs = useRef<Partial<Record<FxBusId, HTMLDivElement | null>>>({});
-  const peakHold = useRef<Record<FxBusId, number>>({
-    chords: 0,
-    bass: 0,
-    melody: 0,
-    drums: 0,
-    master: 0,
-  });
+  const peakHold = useRef<Record<FxBusId, number>>({});
+  const tracks = tracksOf(useLabStore((s) => s.song));
 
   useEffect(() => {
     let frame = 0;
     const renderMeters = () => {
       if (!document.hidden) {
-        const buses: readonly FxBusId[] = [...tracks, 'master'];
-        for (const bus of buses) {
+        for (const [bus, el] of Object.entries(meterRefs.current)) {
+          if (!el) continue;
           const level = audioEngine.getBusLevel(bus);
-          const prev = peakHold.current[bus];
+          const prev = peakHold.current[bus] ?? 0;
           const smoothed =
             level > prev
               ? prev + (level - prev) * 0.65
               : Math.max(0, prev * 0.86);
           peakHold.current[bus] = smoothed;
-          const el = meterRefs.current[bus];
-          if (el) {
-            el.style.transform = `scaleY(${Math.max(0.015, smoothed).toFixed(3)})`;
-          }
+          el.style.transform = `scaleY(${Math.max(0.015, smoothed).toFixed(3)})`;
         }
       }
       frame = requestAnimationFrame(renderMeters);
@@ -222,29 +214,25 @@ export const MixView: React.FC = () => {
     return () => cancelAnimationFrame(frame);
   }, []);
 
-  const anySolo = tracks.some((t) => mix[t].solo);
-
-  const trackMeta: Record<Track, { title: string; ch: string }> = {
-    chords: { title: 'CHORDS', ch: 'CH 1' },
-    bass: { title: 'BASS', ch: 'CH 2' },
-    melody: { title: 'MELODY', ch: 'CH 3' },
-    drums: { title: 'DRUMS', ch: 'CH 10' },
-  };
+  const anySolo = Object.values(mix).some((strip) => strip.solo);
 
   return (
     <section
       className="workspace-view mix-console panel"
-      aria-label="5-Bus Mix Console"
+      aria-label="Mix Console"
     >
       <div className="rail">
         <h2>Console Mixer</h2>
         <span className="mix-console-sub">
-          4 CHANNEL STRIPS → MASTER BUS · CLICK ANY FX PILL TO EDIT CHAIN
+          {tracks.length} CHANNEL STRIPS → MASTER BUS · CLICK ANY FX PILL TO EDIT CHAIN
         </span>
       </div>
 
-      <div className="mix-strips-grid">
-        {tracks.map((track) => {
+      <div
+        className="mix-strips-grid"
+        style={{ '--strips': tracks.length } as React.CSSProperties}
+      >
+        {tracks.map(({ id: track, name, kind }, index) => {
           const strip = mix[track];
           const mutedBySolo = anySolo && !strip.solo;
           return (
@@ -256,9 +244,9 @@ export const MixView: React.FC = () => {
               <header className="strip-head">
                 <div>
                   <h3><button type="button" onClick={() => select(track, 'main')}>
-                    {trackMeta[track].title}
+                    {name.toUpperCase()}
                   </button></h3>
-                  <small>{trackMeta[track].ch}</small>
+                  <small>CH {index + 1}</small>
                 </div>
               </header>
 
@@ -284,7 +272,7 @@ export const MixView: React.FC = () => {
                   type="button"
                   className="strip-ms-btn mute"
                   aria-pressed={strip.muted}
-                  aria-label={`Mute ${track}`}
+                  aria-label={`Mute ${name}`}
                   onClick={() => setMix(track, { muted: !strip.muted })}
                 >
                   M
@@ -293,7 +281,7 @@ export const MixView: React.FC = () => {
                   type="button"
                   className="strip-ms-btn solo"
                   aria-pressed={strip.solo}
-                  aria-label={`Solo ${track}`}
+                  aria-label={`Solo ${name}`}
                   onClick={() => setMix(track, { solo: !strip.solo })}
                 >
                   S
@@ -302,10 +290,10 @@ export const MixView: React.FC = () => {
 
               <div className="strip-fader-bay">
                 <VerticalFader
-                  label={track}
+                  label={name}
                   value={strip.volume}
                   max={1}
-                  defaultValue={defaultMix[track].volume}
+                  defaultValue={defaultMix[kind].volume}
                   onChange={(volume) => setMix(track, { volume })}
                 />
                 <div className="strip-meter-well" aria-hidden="true">

@@ -228,7 +228,7 @@ describe('midiExporter', () => {
 });
 
 describe('mixer filter', () => {
-  const full = (mix: Partial<SerializedLabState['mix']> = {}) => {
+  const full = (mix: SerializedLabState["mix"] = {}) => {
     const state = lab({
       melody: { ...defaultMelody, enabled: true },
       drums: { ...defaultDrums, enabled: true },

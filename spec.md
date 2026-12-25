@@ -75,6 +75,10 @@ src/
 ### 4.5 Canción
 - Un proyecto tiene **patrones** por pista (acordes, bajo, melodía, batería) y **clips** que los colocan en el timeline. Varios clips pueden compartir patrón; "Make unique" los separa.
 - El patrón abierto de cada pista vive en la raíz del estado y no lleva `content` en `song.patterns`. Los demás guardan ahí el suyo.
+- Hay cuatro pistas fijas, cuyo id es su tipo, y hasta 12 añadidas en `song.tracks`. Cada una tiene su sonido, efectos, mezcla y automatización, guardados por id; las de batería, también su kit.
+- Los patrones son de un tipo, no de una pista: cualquier pista del mismo tipo puede tocarlos. `song.opens` recuerda en cuál trabaja cada una.
+- Con varias pistas de acordes, la superior guía al bajo y la melodía; las de abajo cubren sus huecos.
+- En táctil, un dedo desplaza y solo arrastra clips seleccionados. Tocar añade o selecciona, dos toques editan, mantener abre el menú y dos dedos hacen zoom.
 - Una pista toca un clip a la vez: el que se suelta recorta a los que cubre. Un clip más largo que su patrón lo repite; `offset` indica por dónde empieza.
 - El bajo y la melodía generados siguen a los acordes que suenan debajo. Dibujados a mano, tienen longitud propia.
 - La automatización y los marcadores van en beats de la canción.

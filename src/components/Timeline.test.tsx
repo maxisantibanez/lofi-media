@@ -39,6 +39,11 @@ const clip = (name: string) => button(new RegExp(`^${name}, `));
 // jsdom has no pointer events, so they would arrive without coordinates.
 class TestPointerEvent extends MouseEvent {
   readonly pointerId = 1;
+  readonly pointerType: string;
+  constructor(type: string, init: PointerEventInit = {}) {
+    super(type, init);
+    this.pointerType = init.pointerType ?? 'mouse';
+  }
 }
 beforeEach(() => {
   vi.stubGlobal('PointerEvent', TestPointerEvent);
@@ -115,6 +120,85 @@ describe('drawing', () => {
     fireEvent.change(field, { target: { value: 'Dust' } });
     fireEvent.keyDown(field, { key: 'Enter' });
     expect(clip('Dust')).toBeTruthy();
+  });
+});
+
+describe('touch', () => {
+  const at = (beat: number) => ({
+    clientX: beat * zoom(),
+    clientY: 0,
+    button: 0,
+    pointerType: 'touch',
+  });
+  const tap = (target: Element, beat: number) => {
+    fireEvent.pointerDown(target, at(beat));
+    fireEvent.pointerUp(target, at(beat));
+  };
+
+  it('adds a clip with a tap and nothing when the finger scrolls', () => {
+    render(<Timeline />);
+    const { clips } = state().song;
+    fireEvent.pointerDown(lane('melody'), at(4));
+    fireEvent.pointerMove(lane('melody'), at(14));
+    fireEvent.pointerCancel(lane('melody'), at(14));
+    fireEvent.pointerDown(clip('Bridge beat'), at(70));
+    fireEvent.pointerMove(clip('Bridge beat'), at(119));
+    fireEvent.pointerUp(lanes(), at(119));
+    expect(state().song.clips).toBe(clips);
+    tap(lane('melody'), 6);
+    expect(spans('melody')[0]).toEqual([4, 16]);
+  });
+
+  it('drags a clip only once it is selected, and opens it with two taps', () => {
+    render(<Timeline />);
+    document.querySelector('.tl-scroll')!.getBoundingClientRect = () =>
+      ({ left: -1000, right: 8000 }) as DOMRect;
+    tap(clip('Bridge beat'), 70);
+    expect(state().selectedClipIds).toHaveLength(1);
+    act(() => state().setActiveChannel('drums', 'fx'));
+    fireEvent.pointerDown(clip('Bridge beat'), at(70));
+    fireEvent.pointerMove(lanes(), at(119));
+    fireEvent.pointerUp(lanes(), at(119));
+    expect(spans('drums').at(-1)).toEqual([112, 16]);
+    tap(clip('Bridge beat'), 115);
+    tap(clip('Bridge beat'), 115);
+    expect(state().channelSubView).toBe('main');
+  });
+
+  it('opens the menu when the finger stays', () => {
+    vi.useFakeTimers();
+    render(<Timeline />);
+    fireEvent.pointerDown(clip('Bridge beat'), at(70));
+    act(() => vi.advanceTimersByTime(500));
+    fireEvent.pointerUp(clip('Bridge beat'), at(70));
+    expect(screen.getByRole('menuitem', { name: /^Edit pattern/ })).toBeTruthy();
+    vi.useRealTimers();
+  });
+});
+
+describe('tracks', () => {
+  it('adds, renames, mutes and deletes a track', () => {
+    render(<Timeline />);
+    fireEvent.click(button('+ Add track'));
+    fireEvent.click(screen.getByRole('menuitem', { name: /^Melody/ }));
+    const [track] = state().song.tracks!;
+    const own = () => document.querySelector(`[data-lane="${track.id}"]`)!;
+    fireEvent.pointerDown(own(), { clientX: 0, button: 0 });
+    fireEvent.pointerUp(lanes(), { clientX: 0 });
+    expect(state().song.clips.filter((c) => c.track === track.id)).toHaveLength(1);
+    fireEvent.click(button('Mute Melody 2'));
+    expect(state().mix[track.id].muted).toBe(true);
+    expect(state().mix.melody.muted).toBe(false);
+
+    fireEvent.click(button('Melody 2 options'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }));
+    const field = screen.getByLabelText('Track name');
+    fireEvent.change(field, { target: { value: 'Bells' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    fireEvent.click(button('Bells options'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete track' }));
+    expect(own()).toBeNull();
+    expect(state().activeChannel).toBe('melody');
   });
 });
 

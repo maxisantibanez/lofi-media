@@ -8,7 +8,11 @@ import { Timeline } from './components/Timeline';
 import { TransportBar } from './components/TransportBar';
 import { audioEngine } from './engine/audioEngine';
 import { clearHistory, redo, undo } from './store/history';
-import { hydrateStoreFromUrl, STUDIO_CHANNELS, useLabStore } from './store/useLabStore';
+import {
+  hydrateStoreFromUrl,
+  shortcutChannels,
+  useLabStore,
+} from './store/useLabStore';
 
 /** Controls that answer Space themselves once the keyboard has reached them. */
 const SPACE_CONTROLS =
@@ -82,9 +86,11 @@ export function App() {
         e.preventDefault();
         spaceHeld = true;
         void audioEngine.toggle();
-      } else if (/^[1-6]$/.test(e.key) && !state.keyboardPlayEnabled) {
+      } else if (/^[1-9]$/.test(e.key) && !state.keyboardPlayEnabled) {
+        const channel = shortcutChannels(state.song)[Number(e.key) - 1];
+        if (!channel) return;
         e.preventDefault();
-        state.setActiveChannel(STUDIO_CHANNELS[Number(e.key) - 1]);
+        state.setActiveChannel(channel);
       } else if (e.key.toLowerCase() === 'l' && !state.keyboardPlayEnabled) {
         useLabStore.setState({ loop: { ...state.loop, enabled: !state.loop.enabled } });
       } else if (e.key.toLowerCase() === 'c' && !state.keyboardPlayEnabled) {

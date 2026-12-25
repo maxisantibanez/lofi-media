@@ -136,7 +136,16 @@ export interface Drums {
   fillEvery?: number;
 }
 export const tracks = ['chords', 'bass', 'melody', 'drums'] as const;
+/** What a track plays, and so which patterns and editors it takes. */
 export type Track = (typeof tracks)[number];
+/** A track the user added. The four built-in ones have their kind as id. */
+export interface AddedTrack {
+  readonly id: string;
+  readonly kind: Track;
+  readonly name: string;
+  /** Drum tracks only; the built-in one plays the kit of the project. */
+  readonly kit?: string;
+}
 export interface ChannelStripMix {
   volume: number;
   muted: boolean;
@@ -147,7 +156,8 @@ export interface MasterMix {
   volume: number;
   muted: boolean;
 }
-export type Mixer = Record<Track, ChannelStripMix>;
+/** By track id. */
+export type Mixer = Record<string, ChannelStripMix>;
 
 export type BendMode = 'global' | 'retrigger' | 'mpe';
 /**
@@ -196,6 +206,8 @@ export interface Pattern {
 export interface Clip {
   readonly id: string;
   readonly patternId: string;
+  /** Id of the added track it plays on; without it, the built-in track of its pattern. */
+  readonly track?: string;
   readonly start: number;
   readonly length: number;
   /** Beats of the pattern skipped at the start; the pattern repeats to fill the clip. */
@@ -213,7 +225,10 @@ export interface AutomationPoint {
   readonly value: number;
 }
 export interface Song {
-  /** Open pattern of each track. */
+  readonly tracks?: readonly AddedTrack[];
+  /** Pattern each track works on, once there are several of a kind. */
+  readonly opens?: Readonly<Record<string, string>>;
+  /** Pattern of each kind that the editors show, whose content is the live one. */
   readonly active: Readonly<Record<Track, string>>;
   readonly patterns: readonly Pattern[];
   readonly clips: readonly Clip[];

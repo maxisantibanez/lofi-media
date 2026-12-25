@@ -12,7 +12,6 @@ import {
   type ShareLink,
 } from '../store/useLabStore';
 import { downloadProject } from '../store/projects';
-import { tracks } from '../types/music';
 
 const KEY_OPTIONS = [
   'C Major',
@@ -101,7 +100,7 @@ export const TransportBar: React.FC = () => {
   const metronome = useLabStore((s) => s.metronome);
   const countIn = useLabStore((s) => s.countIn);
   const silenced = useLabStore((s) =>
-    tracks.some((t) => s.mix[t].muted || s.mix[t].solo),
+    Object.values(s.mix).some((strip) => strip.muted || strip.solo),
   );
   const { canUndo, canRedo } = useHistory();
   const midiDialog = useRef<HTMLDialogElement>(null);

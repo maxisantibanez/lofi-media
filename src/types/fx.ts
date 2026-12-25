@@ -6,7 +6,8 @@ export const FX_BUS_IDS = [
   'master',
 ] as const;
 
-export type FxBusId = (typeof FX_BUS_IDS)[number];
+/** The built-in buses, or the id of an added track. */
+export type FxBusId = string;
 
 export const FX_CATEGORIES = [
   'LO-FI TEXTURE',
@@ -89,4 +90,5 @@ export interface FxPluginMeta {
 
 export type StudioView = 'perform' | 'synth' | 'fx' | 'mix';
 export type PerformDeckMode = 'Chords' | 'Melody' | 'Drums';
+/** Kind of track a sound is made for. */
 export type SynthTrackId = 'chords' | 'melody' | 'bass';

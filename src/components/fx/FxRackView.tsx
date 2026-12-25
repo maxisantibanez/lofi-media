@@ -1,3 +1,4 @@
+import { findTrack } from '../../engine/song';
 import React, { useEffect, useRef, useState } from 'react';
 import { chainPresets } from '../../data/fxPresets';
 import { FX_PLUGINS_BY_CATEGORY } from '../../engine/fx/fxRegistry';
@@ -23,7 +24,9 @@ function MasterControls() {
 }
 
 export function FxRackView({ selectedBus }: { selectedBus: FxBusId }) {
-  const label = selectedBus.toUpperCase();
+  const label = useLabStore(
+    (s) => findTrack(s.song, selectedBus)?.name ?? selectedBus,
+  ).toUpperCase();
   const chain = useLabStore((s) => s.fxRack[selectedBus]);
   const addFx = useLabStore((s) => s.addFx);
   const resetFxRack = useLabStore((s) => s.resetFxRack);

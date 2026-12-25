@@ -8,7 +8,7 @@ import {
   placePattern,
   renamePattern,
 } from '../store/songActions';
-import { useLabStore } from '../store/useLabStore';
+import { channelKind, trackFor, useLabStore } from '../store/useLabStore';
 import { tracks, type LiveContent, type Track } from '../types/music';
 import { addEmptyPattern, ideasFor } from './patternIdeas';
 import { dragged, showEditor } from './layout';
@@ -33,7 +33,7 @@ const Plus = () => (
 
 function Patterns({ track }: { track: Track }) {
   const song = useLabStore((s) => s.song);
-  const channel = useLabStore((s) => s.activeChannel);
+  const channel = useLabStore((s) => channelKind(s.song, s.activeChannel));
   // Lengths change with the live content, which is not part of the song.
   const lengths = useLabStore((s) =>
     s.song.patterns.map((p) => (p.track === track ? patternBeats(s, p) : 0)).join(),
@@ -43,11 +43,13 @@ function Patterns({ track }: { track: Track }) {
   const own = song.patterns.filter((p) => p.track === track);
   const edit = (id: string) => {
     openPattern(id);
-    useLabStore.getState().setActiveChannel(track);
+    const s = useLabStore.getState();
+    s.setActiveChannel(trackFor(s, track));
   };
   const create = () => {
     if (!addEmptyPattern(track)) return;
-    useLabStore.getState().setActiveChannel(track, 'main');
+    const s = useLabStore.getState();
+    s.setActiveChannel(trackFor(s, track), 'main');
     showEditor();
   };
   return (

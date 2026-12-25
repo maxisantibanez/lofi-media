@@ -195,7 +195,8 @@ export interface SynthPatch {
   readonly voicing: SynthVoicingConfig;
 }
 
-export type SynthState = Record<SynthTrackId, SynthPatch>;
+/** By track id. */
+export type SynthState = Record<string, SynthPatch>;
 
 export const TRACK_MAX_VOICES: Record<SynthTrackId, number> = {
   chords: 8,

@@ -15,7 +15,9 @@
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(195px, 1.06fr);
+  grid-template-columns: repeat(var(--strips, 4), minmax(150px, 1fr)) minmax(195px, 1.06fr);
+  overflow-x: auto;
+  scrollbar-width: thin;
   gap: 12px;
 }
 

@@ -44,11 +44,14 @@ import {
   type SectionSong,
 } from '../engine/arranger';
 import {
+  MAX_ADDED_TRACKS,
   MAX_CLIPS,
   MAX_PATTERNS,
   MAX_SONG_BEATS,
   TRACK_KEYS,
   chordBeats,
+  findTrack,
+  tracksOf,
 } from '../engine/song';
 import {
   generateProgression,
@@ -69,6 +72,7 @@ import {
   COMP_PATTERNS,
   channels,
   tracks,
+  type AddedTrack,
   type AutomationPoint,
   type BassStyle,
   type Bend,
@@ -109,10 +113,12 @@ export const MAX_NOTES = 4096;
 const MAX_LINK_JSON = 131072;
 
 export const STUDIO_CHANNELS = [...FX_BUS_IDS, 'mix'] as const;
-export type StudioChannel = (typeof STUDIO_CHANNELS)[number];
+/** A track by its id, the master or the mixer. */
+export type StudioChannel = string;
+export type ChannelKind = (typeof STUDIO_CHANNELS)[number];
 export type ChannelSubView = 'main' | 'roll' | 'synth' | 'bend' | 'feel' | 'fx';
 export type PlayMode = 'section' | 'song';
-export const CHANNEL_VIEWS: Record<StudioChannel, readonly ChannelSubView[]> = {
+export const CHANNEL_VIEWS: Record<ChannelKind, readonly ChannelSubView[]> = {
   chords: ['main', 'roll', 'bend', 'synth', 'fx'],
   bass: ['main', 'synth', 'fx'],
   melody: ['main', 'synth', 'fx'],
@@ -120,6 +126,30 @@ export const CHANNEL_VIEWS: Record<StudioChannel, readonly ChannelSubView[]> = {
   master: ['feel', 'fx'],
   mix: [],
 };
+
+/** Kind of a channel, or null once its track is gone. */
+export const channelKind = (
+  song: Pick<Song, 'tracks'>,
+  channel: StudioChannel,
+): ChannelKind | null =>
+  channel === 'master' || channel === 'mix'
+    ? channel
+    : (findTrack(song, channel)?.kind ?? null);
+
+/** Channels in the order of their number keys. Added tracks come after the fixed ones. */
+export const shortcutChannels = (
+  song: Pick<Song, 'tracks'>,
+): readonly StudioChannel[] => [
+  ...STUDIO_CHANNELS,
+  ...(song.tracks ?? []).map((t) => t.id),
+];
+
+/** The track of a kind that the editors work on: the selected one, or the built-in one. */
+export const trackFor = (
+  { song, activeChannel }: Pick<LabState, 'song' | 'activeChannel'>,
+  kind: Track,
+): string =>
+  channelKind(song, activeChannel) === kind ? activeChannel : kind;
 
 export interface LiveNoteInfo {
   readonly note: string;
@@ -143,13 +173,13 @@ export interface LabState extends SerializedLabState {
   setBendScope: (scope: 'song' | 'section') => void;
   setBend: (patch: Partial<Bend>) => void;
   setBassStyle: (style: BassStyle) => void;
-  setDrumKit: (id: string) => void;
+  setDrumKit: (id: string, track?: string) => void;
   generate: (settings: GeneratorSettings) => void;
   setRoll: (track: 'chords' | 'bass' | 'melody', notes: PianoRollNote[] | null) => void;
   setMelody: (patch: Partial<Melody>) => void;
   reroll: () => void;
   setDrums: (patch: Partial<Drums>) => void;
-  setMix: (track: Track, patch: Partial<Mixer[Track]>) => void;
+  setMix: (track: string, patch: Partial<Mixer[string]>) => void;
   setMasterMix: (patch: Partial<MasterMix>) => void;
   activeChannel: StudioChannel;
   channelSubView: ChannelSubView;
@@ -157,7 +187,7 @@ export interface LabState extends SerializedLabState {
   setActiveChannel: (channel: StudioChannel, view?: ChannelSubView) => void;
   setChannelSubView: (view: ChannelSubView) => void;
   openBusFxRack: (bus: FxBusId) => void;
-  openSynthEditor: (track: SynthTrackId) => void;
+  openSynthEditor: (track: string) => void;
   addFx: (bus: FxBusId, type: FxPluginType) => void;
   removeFx: (bus: FxBusId, id: string) => void;
   toggleFx: (bus: FxBusId, id: string) => void;
@@ -165,23 +195,23 @@ export interface LabState extends SerializedLabState {
   updateFxParam: (bus: FxBusId, id: string, key: string, value: number) => void;
   resetFxRack: (bus?: FxBusId) => void;
   loadChain: (bus: FxBusId, index: number) => void;
-  loadSynthPreset: (track: SynthTrackId, presetId: string) => void;
-  resetSynthPatch: (track: SynthTrackId) => void;
+  loadSynthPreset: (track: string, presetId: string) => void;
+  resetSynthPatch: (track: string) => void;
   updateSynthPatch: (
-    track: SynthTrackId,
+    track: string,
     updater:
       | Partial<Omit<SynthPatch, 'track'>>
       | ((prev: SynthPatch) => Partial<Omit<SynthPatch, 'track'>>),
   ) => void;
-  addModRoute: (track: SynthTrackId) => void;
+  addModRoute: (track: string) => void;
   updateModRoute: (
-    track: SynthTrackId,
+    track: string,
     routeId: string,
     patch: Partial<Omit<ModRoute, 'id'>>,
   ) => void;
-  removeModRoute: (track: SynthTrackId, routeId: string) => void;
+  removeModRoute: (track: string, routeId: string) => void;
   setSynthMacro: (
-    track: SynthTrackId,
+    track: string,
     index: number,
     patch: { value?: number; name?: string },
   ) => void;
@@ -220,7 +250,8 @@ export interface LabState extends SerializedLabState {
     song?: number;
     beats?: Partial<Record<Track, number>>;
   };
-  sampleNames: Partial<Record<(typeof channels)[number], string>>;
+  /** Files loaded by the user, by `<track>:<channel>`. */
+  sampleNames: Record<string, string>;
   readonly selectedSlotId: string;
   readonly activeSlotIndex: number;
   readonly isPlaying: boolean;
@@ -425,34 +456,23 @@ export const defaultMix: Mixer = {
 };
 
 function cloneFxRack(rack: FxRackState): FxRackState {
-  const out = {} as Record<FxBusId, FxInstance[]>;
-  for (const bus of FX_BUS_IDS) {
-    out[bus] = (rack[bus] ?? []).map((inst) => ({
+  return mapValues(rack, (chain) =>
+    chain.map((inst) => ({
       id: inst.id,
       type: inst.type,
       enabled: inst.enabled,
       params: normalizeFxParams(inst.type, inst.params),
-    }));
-  }
-  return out;
+    })),
+  );
 }
 
-function cloneSynths(synths: SynthState): SynthState {
-  return {
-    chords: cloneSynthPatch(synths.chords),
-    melody: cloneSynthPatch(synths.melody),
-    bass: cloneSynthPatch(synths.bass),
-  };
-}
-
-function cloneMix(mix: Mixer): Mixer {
-  return {
-    chords: { ...mix.chords },
-    bass: { ...mix.bass },
-    melody: { ...mix.melody },
-    drums: { ...mix.drums },
-  };
-}
+const mapValues = <T, U>(items: Readonly<Record<string, T>>, change: (item: T) => U) =>
+  Object.fromEntries(
+    Object.entries(items).map(([id, item]) => [id, change(item)]),
+  );
+const cloneSynths = (synths: SynthState): SynthState =>
+  mapValues(synths, cloneSynthPatch);
+const cloneMix = (mix: Mixer): Mixer => mapValues(mix, (strip) => ({ ...strip }));
 
 const PRESET_COMPS = ['charleston', 'hold', 'syncopated', 'push'] as const;
 
@@ -601,15 +621,18 @@ function nextUniqueSlotId(used: Set<string>): string {
 }
 
 /** Random, because automation, undo steps and older files can still name a removed effect. */
-const freshFxId = (bus: FxBusId, type: FxPluginType) =>
+export const freshFxId = (bus: FxBusId, type: FxPluginType) =>
   `${bus}-${type}-${crypto.randomUUID().slice(0, 8)}`;
 
-/** Removes the automation of effects that are not in the rack. */
-function dropStaleLanes(song: Song, rack: FxRackState): Song {
+/** Removes the automation of effects and tracks that are gone. */
+export function dropStaleLanes(song: Song, rack: FxRackState): Song {
   const live = (key: string) => {
-    if (!key.startsWith('fx:')) return true;
-    const { bus, id } = parseFxKey(key);
-    return rack[bus].some((inst) => inst.id === id);
+    const [type, id] = key.split(':');
+    if (type === 'vol' || type === 'pan')
+      return id === 'master' || !!findTrack(song, id);
+    if (type !== 'fx') return true;
+    const fx = parseFxKey(key);
+    return !!rack[fx.bus]?.some((inst) => inst.id === fx.id);
   };
   const entries = Object.entries(song.automation);
   const kept = entries.filter(([key]) => live(key));
@@ -618,14 +641,20 @@ function dropStaleLanes(song: Song, rack: FxRackState): Song {
     : { ...song, automation: Object.fromEntries(kept) };
 }
 
-function readFxRack(raw: unknown, fx: FxParams): FxRackState | null {
-  if (raw === undefined) {
-    return createDefaultFxRack(fx);
-  }
+function readFxRack(
+  raw: unknown,
+  fx: FxParams,
+  added: readonly AddedTrack[],
+): FxRackState | null {
+  if (raw === undefined)
+    return {
+      ...createDefaultFxRack(fx),
+      ...Object.fromEntries(added.map(({ id }) => [id, []])),
+    };
   if (!isRecord(raw)) return null;
 
   const out = {} as Record<FxBusId, FxInstance[]>;
-  for (const bus of FX_BUS_IDS) {
+  for (const bus of [...FX_BUS_IDS, ...added.map((t) => t.id)]) {
     const rawList = raw[bus];
     if (rawList === undefined) {
       out[bus] = [];
@@ -667,27 +696,31 @@ function readFxRack(raw: unknown, fx: FxParams): FxRackState | null {
   return out;
 }
 
+/** Sounds that sit next to the built-in ones instead of doubling them. */
+export const newTrackSound = (kind: SynthTrackId) =>
+  getSynthPreset(
+    kind,
+    { chords: 'juno-tape-pad', melody: 'tape-flute', bass: 'sub-sine' }[kind],
+  );
+
 function readSynthState(
   raw: unknown,
   melodyInstrument: MelodyInstrumentId,
+  added: readonly AddedTrack[],
 ): SynthState | null {
   const defaults = createDefaultSynthState(melodyInstrument);
+  for (const { id, kind } of added)
+    if (kind !== 'drums') defaults[id] = newTrackSound(kind);
   if (raw === undefined) return defaults;
   if (!isRecord(raw)) return null;
-  return {
-    chords:
-      raw.chords === undefined
-        ? defaults.chords
-        : normalizeSynthPatch(raw.chords, defaults.chords, 'chords'),
-    melody:
-      raw.melody === undefined
-        ? defaults.melody
-        : normalizeSynthPatch(raw.melody, defaults.melody, 'melody'),
-    bass:
-      raw.bass === undefined
-        ? defaults.bass
-        : normalizeSynthPatch(raw.bass, defaults.bass, 'bass'),
-  };
+  return Object.fromEntries(
+    Object.entries(defaults).map(([id, patch]) => [
+      id,
+      raw[id] === undefined
+        ? patch
+        : normalizeSynthPatch(raw[id], patch, patch.track),
+    ]),
+  );
 }
 
 function readBend(raw: unknown): Bend | null {
@@ -858,7 +891,33 @@ const PLACEHOLDER_SLOTS = [
   { id: 'slot-1', symbol: 'C', beats: 4, octaveOffset: 0, muted: false },
 ];
 
+function readTracks(raw: unknown): AddedTrack[] | null {
+  if (!Array.isArray(raw) || raw.length > MAX_ADDED_TRACKS) return null;
+  const out: AddedTrack[] = [];
+  for (const t of raw) {
+    if (
+      !isRecord(t) ||
+      typeof t.id !== 'string' ||
+      !/^[a-z]+-[\w-]{1,40}$/.test(t.id) ||
+      out.some((other) => other.id === t.id) ||
+      !tracks.includes(t.kind as Track) ||
+      typeof t.name !== 'string' ||
+      (t.kit !== undefined && !DRUM_KITS.some((k) => k.id === t.kit))
+    )
+      return null;
+    out.push({
+      id: t.id,
+      kind: t.kind as Track,
+      name: t.name.trim().slice(0, 24) || 'Track',
+      ...(t.kit !== undefined ? { kit: t.kit as string } : {}),
+    });
+  }
+  return out;
+}
+
 function readSong(raw: Record<string, unknown>): Song | null {
+  const added = raw.tracks === undefined ? undefined : readTracks(raw.tracks);
+  if (added === null) return null;
   if (
     !Array.isArray(raw.patterns) ||
     !Array.isArray(raw.clips) ||
@@ -881,7 +940,8 @@ function readSong(raw: Record<string, unknown>): Song | null {
     active[track] = open[0].id;
   }
   const clips: Clip[] = [];
-  const ends = {} as Record<Track, number>;
+  const ends: Record<string, number> = {};
+  const all = tracksOf({ tracks: added });
   for (const c of raw.clips) {
     const pattern =
       isRecord(c) && patterns.find((p) => p.id === c.patternId);
@@ -893,6 +953,8 @@ function readSong(raw: Record<string, unknown>): Song | null {
       !onGrid(c.start, 0, MAX_SONG_BEATS) ||
       !onGrid(c.length, 0.25, MAX_SONG_BEATS) ||
       (c.offset !== undefined && !onGrid(c.offset, 0, 256)) ||
+      (c.track !== undefined &&
+        !added?.some((t) => t.id === c.track && t.kind === pattern.track)) ||
       (c.muted !== undefined && typeof c.muted !== 'boolean') ||
       (c.fill !== undefined && typeof c.fill !== 'boolean')
     )
@@ -900,6 +962,7 @@ function readSong(raw: Record<string, unknown>): Song | null {
     clips.push({
       id: c.id,
       patternId: pattern.id,
+      ...(c.track !== undefined ? { track: c.track as string } : {}),
       start: c.start,
       length: c.length,
       ...(c.offset !== undefined ? { offset: c.offset } : {}),
@@ -909,7 +972,8 @@ function readSong(raw: Record<string, unknown>): Song | null {
   }
   // A track plays one clip at a time.
   for (const clip of [...clips].sort((a, b) => a.start - b.start)) {
-    const { track } = patterns.find((p) => p.id === clip.patternId)!;
+    const track =
+      clip.track ?? patterns.find((p) => p.id === clip.patternId)!.track;
     if (clip.start < (ends[track] ?? 0)) return null;
     ends[track] = clip.start + clip.length;
   }
@@ -924,7 +988,28 @@ function readSong(raw: Record<string, unknown>): Song | null {
     markers.push({ beat: m.beat, name: m.name.trim().slice(0, 24) || 'Part' });
   }
   const automation = readAutomation(raw.automation);
-  return automation && { active, patterns, clips, markers, automation };
+  let opens: Record<string, string> | undefined;
+  if (raw.opens !== undefined) {
+    if (!isRecord(raw.opens)) return null;
+    opens = {};
+    for (const [id, patternId] of Object.entries(raw.opens)) {
+      const kind = all.find((t) => t.id === id)?.kind;
+      const pattern = patterns.find((p) => p.id === patternId);
+      if (!kind || pattern?.track !== kind) return null;
+      opens[id] = pattern.id;
+    }
+  }
+  return (
+    automation && {
+      ...(added ? { tracks: added } : {}),
+      ...(opens ? { opens } : {}),
+      active,
+      patterns,
+      clips,
+      markers,
+      automation,
+    }
+  );
 }
 
 function readSlots(raw: unknown): ChordSlot[] | null {
@@ -1073,12 +1158,13 @@ function readMixState(
   data: Record<string, unknown>,
   fx: FxParams,
   instrument: MelodyInstrumentId,
+  added: readonly AddedTrack[],
 ) {
   const levels = data.mix ?? defaultMix;
   if (!isRecord(levels)) return null;
-  const mix = cloneMix(defaultMix);
-  for (const track of tracks) {
-    const level = levels[track];
+  const mix: Mixer = {};
+  for (const { id: track, kind, added: extra } of tracksOf({ tracks: added })) {
+    const level = levels[track] ?? (extra ? defaultMix[kind] : undefined);
     if (
       !isRecord(level) ||
       typeof level.volume !== 'number' ||
@@ -1111,10 +1197,10 @@ function readMixState(
     };
   }
 
-  const fxRack = readFxRack(data.fxRack, fx);
+  const fxRack = readFxRack(data.fxRack, fx, added);
   if (!fxRack) return null;
 
-  const synths = readSynthState(data.synths, instrument);
+  const synths = readSynthState(data.synths, instrument, added);
   if (!synths) return null;
 
   return { mix, masterMix, fxRack, synths };
@@ -1189,7 +1275,12 @@ export function readLabState(parsed: unknown): SerializedLabState | null {
       ({ live: content, song } = fromSections(content, old));
     }
     if (!song) return null;
-    const mixState = readMixState(parsed, cleanFx, content.melody.instrument);
+    const mixState = readMixState(
+      parsed,
+      cleanFx,
+      content.melody.instrument,
+      song.tracks ?? [],
+    );
     if (!mixState) return null;
     const drumKit = parsed.drumKit ?? DEFAULT_KIT;
     if (typeof drumKit !== 'string' || !DRUM_KITS.some((k) => k.id === drumKit))
@@ -1377,6 +1468,12 @@ export const bendScopeOf = ({ song, bend }: Pick<SerializedLabState, 'song' | 'b
     : ('section' as const);
 };
 
+/** The channel on screen, or the chords once its track is gone. */
+export const keepChannel = (s: LabState, song: Song): Partial<LabState> =>
+  channelKind(song, s.activeChannel)
+    ? {}
+    : { activeChannel: 'chords', channelSubView: 'main' };
+
 /** Editor state that has to follow a replaced project. */
 export const focusReset = (
   state: Pick<SerializedLabState, 'song' | 'slots' | 'bend'>,
@@ -1417,7 +1514,19 @@ export const useLabStore = create<LabState>((set, get) => ({
         : { bend };
     }),
   setBassStyle: (bassStyle) => set({ bassStyle }),
-  setDrumKit: (drumKit) => set({ drumKit }),
+  setDrumKit: (kit, track = 'drums') =>
+    set((s) =>
+      track === 'drums'
+        ? { drumKit: kit }
+        : {
+            song: {
+              ...s.song,
+              tracks: s.song.tracks?.map((t) =>
+                t.id === track ? { ...t, kit } : t,
+              ),
+            },
+          },
+    ),
   setRoll: (track, notes) =>
     set((s) =>
       track === 'chords'
@@ -1540,7 +1649,9 @@ export const useLabStore = create<LabState>((set, get) => ({
     })),
   setActiveChannel: (activeChannel, view) =>
     set((s) => {
-      const valid = CHANNEL_VIEWS[activeChannel];
+      const kind = channelKind(s.song, activeChannel);
+      if (!kind) return s;
+      const valid = CHANNEL_VIEWS[kind];
       const requested = view ?? s.lastViews[activeChannel];
       const channelSubView =
         requested && valid.includes(requested)
@@ -1667,7 +1778,7 @@ export const useLabStore = create<LabState>((set, get) => ({
       );
       const fxRack = bus
         ? { ...s.fxRack, [bus]: bus === 'master' ? master : [] }
-        : { ...defaults, master };
+        : { ...mapValues(s.fxRack, () => []), ...defaults, master };
       return { fxRack, song: dropStaleLanes(s.song, fxRack) };
     }),
   loadChain: (bus, index) =>
@@ -1695,9 +1806,10 @@ export const useLabStore = create<LabState>((set, get) => ({
     }),
   loadSynthPreset: (track, presetId) =>
     set((s) => {
+      const { track: kind } = s.synths[track];
       const nextPatch =
-        readUserPatches(track).find((p) => p.id === presetId) ??
-        getSynthPreset(track, presetId);
+        readUserPatches(kind).find((p) => p.id === presetId) ??
+        getSynthPreset(kind, presetId);
       const nextMelody =
         track === 'melody' && isMelodyInstrumentId(nextPatch.id)
           ? { ...s.melody, instrument: nextPatch.id }
@@ -1712,13 +1824,13 @@ export const useLabStore = create<LabState>((set, get) => ({
     }),
   resetSynthPatch: (track) =>
     set((s) => {
-      const currentId = s.synths[track].id;
+      const { id: currentId, track: kind } = s.synths[track];
       return {
         synths: {
           ...s.synths,
           [track]:
-            readUserPatches(track).find((p) => p.id === currentId) ??
-            getSynthPreset(track, currentId),
+            readUserPatches(kind).find((p) => p.id === currentId) ??
+            getSynthPreset(kind, currentId),
         },
       };
     }),
@@ -1730,9 +1842,9 @@ export const useLabStore = create<LabState>((set, get) => ({
       const merged: SynthPatch = {
         ...prevPatch,
         ...partial,
-        track,
+        track: prevPatch.track,
       };
-      const normalized = normalizeSynthPatch(merged, prevPatch, track);
+      const normalized = normalizeSynthPatch(merged, prevPatch, merged.track);
       const synced = syncMacrosAfterDirectEdit(prevPatch, normalized);
       return {
         synths: {
@@ -2034,10 +2146,11 @@ export const useLabStore = create<LabState>((set, get) => ({
     const preset = PRESETS.find((p) => p.id === presetId);
     if (!preset) return;
     const next = presetToInitialState(preset);
-    set({
+    set((s) => ({
       ...next,
       ...focusReset(next),
-    });
+      ...keepChannel(s, next.song),
+    }));
   },
 
   selectSlot: (slotId) => set({ selectedSlotId: slotId }),
@@ -2235,12 +2348,13 @@ export const useLabStore = create<LabState>((set, get) => ({
   setActiveSlotIndex: (activeSlotIndex) => set({ activeSlotIndex }),
 
   hydrateFromSerialized: (data) =>
-    set({
+    set((s) => ({
       ...data,
       customChordNotes: data.customChordNotes ?? null,
       bassNotes: data.bassNotes ?? null,
       ...focusReset(data),
-    }),
+      ...keepChannel(s, data.song),
+    })),
 }));
 
 export function hydrateStoreFromUrl(): boolean {

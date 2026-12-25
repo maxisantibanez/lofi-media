@@ -11,6 +11,7 @@ import { audioEngine } from '../engine/audioEngine';
 import { chordNotes, melodyNotes } from '../engine/roll';
 import { chordBeats, findPattern } from '../engine/song';
 import { setPatternBeats } from '../store/songActions';
+import { useTrack } from './useTrack';
 import { resolveProgression } from '../engine/voiceLeading';
 import { useLabStore } from '../store/useLabStore';
 import type { PianoRollNote } from '../types/music';
@@ -53,7 +54,10 @@ export function PianoRoll({
   const setRoll = useLabStore((s) => s.setRoll);
   const [ghost, setGhost] = useState(true);
   const [scaleSnap, setScale] = useState(false);
+  const trackId = useTrack(track);
   const [pan, setPan] = useState(false);
+  /** An empty spot under a finger, which gets a note unless the finger scrolls. */
+  const tap = useRef<{ x: number; y: number } | null>(null);
   const [draft, setDraft] = useState<PianoRollNote | null>(null);
   const [focus, setFocus] = useState('');
   const drag = useRef<Drag | null>(null);
@@ -123,7 +127,7 @@ export function PianoRoll({
   const centre = { chords: 60, bass: 42, melody: 72 }[track];
   const audition = (midi: number) =>
     void audioEngine.auditionNote(
-      track,
+      trackId,
       midi,
     );
 
@@ -196,6 +200,10 @@ export function PianoRoll({
     }
     const startBeat = Math.floor(x / BEAT / snap) * snap;
     if (startBeat >= length) return;
+    if (!existing && e.pointerType === 'touch' && !tap.current) {
+      tap.current = { x: e.clientX, y: e.clientY };
+      return;
+    }
     const midi = pitch(top - Math.floor(y / ROW));
     const note = existing ?? {
       id: crypto.randomUUID(),
@@ -209,7 +217,8 @@ export function PianoRoll({
       ...(track === 'melody' ? {} : { voice: track }),
     };
     const resize =
-      existing && x > (note.startBeat + note.durationBeats) * BEAT - 8;
+      existing && x > (note.startBeat + note.durationBeats) * BEAT -
+        (e.pointerType === 'touch' ? Math.min(18, (note.durationBeats * BEAT) / 3) : 8);
     lastPoint.current = { x: e.clientX, y: e.clientY };
     lastClick.current = { id: note.id, time: e.timeStamp };
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -224,6 +233,11 @@ export function PianoRoll({
     audition(note.midi);
   }
   function move(e: PointerEvent<SVGSVGElement>) {
+    if (
+      tap.current &&
+      Math.hypot(e.clientX - tap.current.x, e.clientY - tap.current.y) > 8
+    )
+      tap.current = null;
     const handle = drag.current;
     if (!handle) return;
     const { note, mode, x, y } = handle;
@@ -250,7 +264,16 @@ export function PianoRoll({
     }
     setDraft(next);
   }
-  function finish() {
+  function finish(e: PointerEvent<SVGSVGElement>) {
+    if (tap.current) {
+      start(e);
+      tap.current = null;
+      const added = drag.current?.note;
+      drag.current = null;
+      setDraft(null);
+      if (added) commit(added);
+      return;
+    }
     const handle = drag.current;
     if (draft && handle) {
       duration.current = draft.durationBeats;
@@ -387,11 +410,12 @@ export function PianoRoll({
             className="roll-grid"
             width={width}
             height={height}
-            style={{ touchAction: pan ? 'auto' : 'none' }}
+            data-pan={pan}
             onPointerDown={start}
             onPointerMove={move}
             onPointerUp={finish}
             onPointerCancel={() => {
+              tap.current = null;
               drag.current = null;
               setDraft(null);
             }}

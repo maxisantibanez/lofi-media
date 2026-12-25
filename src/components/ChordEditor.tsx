@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import { InstrumentSelect } from './Library';
+import { useTrack } from './useTrack';
 import { audioEngine } from '../engine/audioEngine';
 import { resolveProgression } from '../engine/voiceLeading';
 import { COMP_PATTERNS } from '../types/music';
@@ -78,6 +79,7 @@ export const ChordEditor: React.FC = () => {
   const duplicatePad = useLabStore((s) => s.duplicatePad);
   const toggleMuteSlot = useLabStore((s) => s.toggleMuteSlot);
   const openSynthEditor = useLabStore((s) => s.openSynthEditor);
+  const track = useTrack('chords');
 
   const selectedIndex = slots.findIndex((s) => s.id === selectedSlotId);
   const safeIndex = selectedIndex >= 0 ? selectedIndex : 0;
@@ -158,12 +160,12 @@ export const ChordEditor: React.FC = () => {
       <div className="editor-synth-bar">
         <label>
           <span>Timbre</span>
-          <InstrumentSelect track="chords" label="Chord instrument"/>
+          <InstrumentSelect track={track} label="Chord instrument"/>
         </label>
         <button
           type="button"
           className="key"
-          onClick={() => openSynthEditor('chords')}
+          onClick={() => openSynthEditor(track)}
           title="Open Synth Editor for Chords track"
         >
           Edit synth

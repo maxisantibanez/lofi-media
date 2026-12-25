@@ -7,9 +7,11 @@ import {
 import { audioEngine } from '../engine/audioEngine';
 import { mapDrumFile, patterns } from '../engine/drumEngine';
 import { DRUM_KITS, getDrumKit } from '../engine/drumKits';
+import { findTrack } from '../engine/song';
 import { useLabStore } from '../store/useLabStore';
 import { channels, type Channel } from '../types/music';
 import { KnobControl } from './KnobControl';
+import { useTrack } from './useTrack';
 
 const LEVELS: Record<string, { name: string; next: string }> = {
   0: { name: 'off', next: '1' },
@@ -52,9 +54,13 @@ function useDrumCursor(bar: number, bars: number) {
 
 export function DrumDeck({ children }: PropsWithChildren) {
   const drums = useLabStore((s) => s.drums);
-  const names = useLabStore((s) => s.sampleNames);
+  const track = useTrack('drums');
+  const samples = useLabStore((s) => s.sampleNames);
+  const names = Object.fromEntries(
+    channels.map((ch) => [ch, samples[`${track}:${ch}`]]),
+  ) as Partial<Record<Channel, string>>;
   const setDrums = useLabStore((s) => s.setDrums);
-  const drumKit = useLabStore((s) => s.drumKit);
+  const drumKit = useLabStore((s) => findTrack(s.song, track)?.kit ?? s.drumKit);
   const setDrumKit = useLabStore((s) => s.setDrumKit);
   const [page, setPage] = useState(0);
   const bars = drums.pattern.KICK.length / 16;
@@ -74,7 +80,7 @@ export function DrumDeck({ children }: PropsWithChildren) {
     if (!mapped.size) return notify('No matching WAV, MP3 or OGG');
     notify('Decoding...');
     const results = await Promise.allSettled(
-      Array.from(mapped, ([ch, file]) => audioEngine.loadSample(ch, file)),
+      Array.from(mapped, ([ch, file]) => audioEngine.loadSample(ch, file, track)),
     );
     notify(
       results.some((r) => r.status === 'rejected')
@@ -122,14 +128,14 @@ export function DrumDeck({ children }: PropsWithChildren) {
         </div>
         <div className="phrase-controls">
           <div className="fields">
-            <label title="One kit for the whole song">
+            <label title="One kit for the whole track">
               Kit
               <select
                 value={drumKit}
                 onChange={(e) => {
                   // Loaded files would hide the sounds of the chosen kit.
-                  audioEngine.resetSamples();
-                  setDrumKit(e.target.value);
+                  audioEngine.resetSamples(track);
+                  setDrumKit(e.target.value, track);
                   notify('');
                 }}
               >
@@ -224,7 +230,7 @@ export function DrumDeck({ children }: PropsWithChildren) {
             type="button"
             className="key"
             onClick={() => {
-              audioEngine.resetSamples();
+              audioEngine.resetSamples(track);
               notify('');
             }}
           >

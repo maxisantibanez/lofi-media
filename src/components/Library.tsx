@@ -13,19 +13,19 @@ import {
   type Project,
 } from '../store/projects';
 import { useLabStore } from '../store/useLabStore';
-import type { SynthTrackId } from '../types/fx';
 import './library.css';
 
 export function InstrumentSelect({
   track,
   label,
 }: {
-  track: SynthTrackId;
+  track: string;
   label: string;
 }) {
   const patch = useLabStore((s) => s.synths[track]);
-  const users = useMemo(() => readUserPatches(track), [track, patch.id]);
-  const factory = SYNTH_PRESETS_BY_TRACK[track];
+  const { track: kind } = patch;
+  const users = useMemo(() => readUserPatches(kind), [kind, patch.id]);
+  const factory = SYNTH_PRESETS_BY_TRACK[kind];
   return (
     <select
       aria-label={label}
@@ -64,7 +64,7 @@ export function InstrumentSelect({
   );
 }
 
-export function Library({ track }: { track?: SynthTrackId }) {
+export function Library({ track }: { track?: string }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const file = useRef<HTMLInputElement>(null);
   const [name, setName] = useState('Untitled');
@@ -147,7 +147,7 @@ export function Library({ track }: { track?: SynthTrackId }) {
       >
         <div className="rail">
           <h2>{title}</h2>
-          <em>{track?.toUpperCase() ?? 'LOCAL / 12'}</em>
+          <em>{track?.split('-')[0].toUpperCase() ?? 'LOCAL / 12'}</em>
           <button
             className="key"
             aria-label="Close library"

@@ -1,7 +1,7 @@
 import { Note } from 'tonal';
 import { PRESETS } from '../data/presets';
 import { patterns as grooves } from '../engine/drumEngine';
-import { addPattern } from '../store/songActions';
+import { addPattern, type NewPattern } from '../store/songActions';
 import { useLabStore } from '../store/useLabStore';
 import {
   BASS_STYLES,
@@ -99,20 +99,25 @@ export function ideasFor(track: Track, key: string): Idea[] {
 }
 
 /** A blank pattern to write from scratch. */
-export function addEmptyPattern(track: Track) {
+export function emptyPattern(track: Track): NewPattern {
   const { key, drums, melody } = useLabStore.getState();
   const [tonic, mode] = key.split(' ');
   if (track === 'drums') {
     const row = '0'.repeat(16);
-    return addPattern(track, 'New beat', {
-      drums: {
-        ...drums,
-        pattern: { KICK: row, SNARE: row, RIM: row, CH: row, OH: row },
+    return {
+      name: 'New beat',
+      content: {
+        drums: {
+          ...drums,
+          pattern: { KICK: row, SNARE: row, RIM: row, CH: row, OH: row },
+        },
       },
-    });
+    };
   }
   if (track === 'chords')
-    return addPattern(track, 'New chords', {
+    return {
+      name: 'New chords',
+      content: {
       customChordNotes: null,
       slots: Array.from({ length: 4 }, (_, i) => ({
         id: `slot-${i + 1}`,
@@ -121,13 +126,18 @@ export function addEmptyPattern(track: Track) {
         octaveOffset: 0,
         muted: false,
       })),
-    });
+      },
+    };
   if (track === 'bass')
-    return addPattern(track, 'New bass', { bassNotes: [] }, 16);
-  return addPattern(
-    track,
-    'New lead',
-    { melody: { ...melody, notes: [], phrases: {}, lockedSlots: [] } },
-    16,
-  );
+    return { name: 'New bass', content: { bassNotes: [] }, beats: 16 };
+  return {
+    name: 'New lead',
+    content: { melody: { ...melody, notes: [], phrases: {}, lockedSlots: [] } },
+    beats: 16,
+  };
+}
+
+export function addEmptyPattern(track: Track) {
+  const { name, content, beats } = emptyPattern(track);
+  return addPattern(track, name, content, beats);
 }

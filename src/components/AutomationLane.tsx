@@ -30,9 +30,10 @@ export function useLane(total: number) {
   const masterMix = useLabStore((s) => s.masterMix);
   const fxRack = useLabStore((s) => s.fxRack);
   const bend = useLabStore((s) => s.bend);
+  const tracks = useLabStore((s) => s.song.tracks);
   const targets = useMemo(
-    () => automationTargets({ mix, masterMix, fxRack, bend }),
-    [mix, masterMix, fxRack, bend],
+    () => automationTargets({ mix, masterMix, fxRack, bend, song: { tracks } }),
+    [mix, masterMix, fxRack, bend, tracks],
   );
   const lanes = useLabStore((s) => s.song.automation);
   // An effect can disappear from the rack while its lane is on screen.

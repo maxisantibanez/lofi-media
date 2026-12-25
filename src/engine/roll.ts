@@ -204,6 +204,7 @@ export interface ScheduledNote extends PianoRollNote {
   offsetSec: number;
   durationSec: number;
   clipId?: string;
+  trackId?: string;
 }
 
 // Keep musical positions integral in sixteenths; humanization only offsets the sound.
