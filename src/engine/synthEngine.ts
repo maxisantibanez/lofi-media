@@ -129,6 +129,8 @@ export class ModularPolySynth {
 
   private activeVoices: ActiveVoice[] = [];
   private trackedVoices = new Set<ActiveVoice>();
+  private awake = false;
+  private sleepTimer: ReturnType<typeof setTimeout> | undefined;
   private monoStack: Array<{ key: string; midi: number; velocity: number }> = [];
   private lastMonoMidi: number | null = null;
   private silenced = false;
@@ -139,7 +141,7 @@ export class ModularPolySynth {
   constructor(
     track: SynthTrackId,
     initialPatch: SynthPatch,
-    destination: Tone.Gain,
+    private readonly destination: Tone.Gain,
     initialBpm = 82,
   ) {
     this.track = track;
@@ -177,7 +179,7 @@ export class ModularPolySynth {
         this.preGain,
       );
     }
-    this.preGain.chain(this.chorus, this.outGain, destination);
+    this.preGain.chain(this.chorus, this.outGain);
     this.warm();
   }
 
@@ -345,6 +347,7 @@ export class ModularPolySynth {
     if (voice) {
       this.activeVoices.push(voice);
       this.trackedVoices.add(voice);
+      this.wake();
       this.lastMonoMidi = midi;
     }
   }
@@ -455,6 +458,7 @@ export class ModularPolySynth {
     clearTimeout(this.dyingTimer);
     for (const voice of this.dying) voice.dispose();
     this.dying = [];
+    if (!this.trackedVoices.size) this.sleepSoon();
   }
 
   restore(): void {
@@ -486,6 +490,7 @@ export class ModularPolySynth {
     this.disposeDying();
     safeDisconnect(this.voiceSum);
     safeDisconnect(this.preGain);
+    clearTimeout(this.sleepTimer);
     safeDisconnect(this.chorus);
     safeDisconnect(this.outGain);
     try {
@@ -569,6 +574,24 @@ export class ModularPolySynth {
     return Tone.getContext().rawContext?.currentTime ?? Tone.now();
   }
 
+  /** An instrument at rest is unplugged, because its chorus costs CPU even in silence. */
+  private wake(): void {
+    clearTimeout(this.sleepTimer);
+    if (this.awake) return;
+    this.awake = true;
+    this.outGain.connect(this.destination);
+  }
+
+  private sleepSoon(): void {
+    clearTimeout(this.sleepTimer);
+    this.sleepTimer = setTimeout(() => {
+      if (this.disposed || !this.awake || this.trackedVoices.size || this.dying.length)
+        return;
+      this.awake = false;
+      safeDisconnect(this.outGain);
+    }, 400);
+  }
+
   private disposeAfter(voice: ActiveVoice, deadline: number): void {
     // Browser timers advance even while the audio clock is starting or suspended.
     const clock = Tone.getContext().rawContext;
@@ -582,6 +605,7 @@ export class ModularPolySynth {
       this.activeVoices = this.activeVoices.filter(v => v !== voice);
       this.trackedVoices.delete(voice);
       voice.dispose();
+      if (!this.trackedVoices.size) this.sleepSoon();
     };
     voice.releaseTimer = setTimeout(cleanup, Math.max(12, (deadline - this.audioTime()) * 1000));
   }

@@ -75,7 +75,7 @@ src/
 ### 4.5 Canción
 - Un proyecto tiene **patrones** por pista (acordes, bajo, melodía, batería) y **clips** que los colocan en el timeline. Varios clips pueden compartir patrón; "Make unique" los separa.
 - El patrón abierto de cada pista vive en la raíz del estado y no lleva `content` en `song.patterns`. Los demás guardan ahí el suyo.
-- Cada pista carga **un instrumento** (sintetizador o batería) y se puede añadir, sustituir, renombrar o borrar, hasta 16. Tiene su sonido, efectos, mezcla y automatización, guardados por id. Sin `song.tracks` son las cuatro por defecto, cuyo id es su tipo.
+- Cada pista carga **un instrumento** (sintetizador o batería) y se puede añadir, sustituir, renombrar o borrar, sin límite práctico. Tiene su sonido, efectos, mezcla y automatización, guardados por id. Sin `song.tracks` son las cuatro por defecto, cuyo id es su tipo.
 - El tipo de una pista (`chords`, `bass`, `melody`, `drums`) decide cómo se escribe, no qué suena: cualquier sonido puede tocar cualquiera de los tres primeros.
 - Los patrones son de un tipo, no de una pista: cualquier pista del mismo tipo puede tocarlos. `song.opens` recuerda en cuál trabaja cada una.
 - Con varias pistas de acordes, la superior guía al bajo y la melodía; las de abajo cubren sus huecos.

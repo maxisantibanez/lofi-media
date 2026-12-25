@@ -202,7 +202,7 @@ export function InstrumentPicker() {
           {!shown.length && <li className="picker-none">Nothing matches “{search}”.</li>}
         </ul>
       </div>
-      {full && <p>A project holds up to {MAX_TRACKS} tracks. Delete one first.</p>}
+      {full && <p>This project already has {MAX_TRACKS} tracks.</p>}
     </dialog>
   );
 }

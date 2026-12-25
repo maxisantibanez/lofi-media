@@ -155,6 +155,11 @@ export function buildSongMidi(
   );
   // Bent chords take one channel per voice. Added tracks reserve theirs from the other end.
   const free = [...CHORD_CHANNELS];
+  // MIDI has sixteen channels. Once they run out, tracks share them but stay separate tracks.
+  let shared = 0;
+  const reserve = (first = false) =>
+    (first ? free.shift() : free.pop()) ??
+    CHORD_CHANNELS[shared++ % CHORD_CHANNELS.length];
   const groups = new Map<string, ChordGroup>();
   const singles = new Map<string, ChordChannel>();
   const kits = new Map<string, MidiTrack>();
@@ -171,9 +176,9 @@ export function buildSongMidi(
     const name = markerText(track.name, kind);
     if (kind === 'drums') kits.set(id, add(name, 9));
     else if (kind !== 'chords')
-      singles.set(id, single(name, added ? free.pop()! : kind === 'bass' ? 1 : 2));
+      singles.set(id, single(name, added ? reserve() : kind === 'bass' ? 1 : 2));
     else {
-      const channels = [single(name, added ? free.pop()! : free.shift()!)];
+      const channels = [single(name, reserve(!added))];
       groups.set(id, {
         channels,
         open: () => {

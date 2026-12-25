@@ -20,38 +20,67 @@ async function decode(url: string): Promise<AudioBuffer> {
   return buffer.get()!;
 }
 
-export class DustyKit {
-  private low = new Tone.Filter(1200, 'lowpass');
-  private high = new Tone.Filter(6200, 'highpass');
-  private kick = new Tone.MembraneSynth({
+/** Synthesized drums for the sounds of a kit that are missing. They cost CPU even at rest. */
+class SpareKit {
+  readonly low = new Tone.Filter(1200, 'lowpass');
+  readonly high = new Tone.Filter(6200, 'highpass');
+  readonly kick = new Tone.MembraneSynth({
     pitchDecay: 0.035,
     octaves: 5,
     volume: -6,
   });
-  private body = new Tone.MembraneSynth({
+  readonly body = new Tone.MembraneSynth({
     pitchDecay: 0.009,
     octaves: 1,
     volume: -13,
     envelope: { attack: 0.002, decay: 0.11, sustain: 0, release: 0.04 },
   });
-  private noise = new Tone.NoiseSynth({
+  readonly noise = new Tone.NoiseSynth({
     volume: -16,
     noise: { type: 'pink' },
     envelope: { attack: 0.002, decay: 0.16, sustain: 0, release: 0.03 },
   });
-  private rim = new Tone.Synth({
+  readonly rim = new Tone.Synth({
     oscillator: { type: 'triangle' },
     volume: -12,
     envelope: { attack: 0.001, decay: 0.045, sustain: 0, release: 0.01 },
   });
-  private closed = new Tone.MetalSynth({
+  readonly closed = new Tone.MetalSynth({
     volume: -23,
     envelope: { attack: 0.001, decay: 0.05, release: 0.01 },
   });
-  private open = new Tone.MetalSynth({
+  readonly open = new Tone.MetalSynth({
     volume: -26,
     envelope: { attack: 0.002, decay: 0.33, release: 0.03 },
   });
+
+  constructor(output: Tone.Gain) {
+    this.kick.chain(this.low, output);
+    this.body.connect(output);
+    this.noise.connect(output);
+    this.rim.connect(output);
+    this.closed.connect(this.high);
+    this.open.connect(this.high);
+    this.high.connect(output);
+  }
+
+  dispose() {
+    for (const node of [
+      this.kick,
+      this.low,
+      this.high,
+      this.body,
+      this.rim,
+      this.noise,
+      this.closed,
+      this.open,
+    ])
+      node.dispose();
+  }
+}
+
+export class DustyKit {
+  private spare: SpareKit | null = null;
   private kitSamples = new Map<Channel, AudioBuffer>();
   private decoded = new Map<string, AudioBuffer>();
   private wanted = '';
@@ -61,17 +90,10 @@ export class DustyKit {
   private disposed = false;
 
   constructor(
-    private output: Tone.Gain,
+    private readonly output: Tone.Gain,
     kit = DEFAULT_KIT,
     private track = 'drums',
   ) {
-    this.kick.chain(this.low, output);
-    this.body.connect(output);
-    this.noise.connect(output);
-    this.rim.connect(output);
-    this.closed.connect(this.high);
-    this.open.connect(this.high);
-    this.high.connect(output);
     void this.setKit(kit);
   }
 
@@ -97,6 +119,12 @@ export class DustyKit {
     for (const entry of decoded) if (entry) this.kitSamples.set(...entry);
     // Allow another try if the network failed.
     if (decoded.includes(null)) this.wanted = '';
+    else if (this.spare) {
+      const { spare } = this;
+      this.spare = null;
+      // Its last hits may still be ringing.
+      setTimeout(() => spare.dispose(), 1000);
+    }
   }
 
   /**
@@ -152,22 +180,23 @@ export class DustyKit {
       return;
     }
 
+    const spare = (this.spare ??= new SpareKit(this.output));
     switch (channel) {
       case 'KICK':
-        this.kick.triggerAttackRelease('C1', 0.16, time, velocity);
+        spare.kick.triggerAttackRelease('C1', 0.16, time, velocity);
         break;
       case 'SNARE':
-        this.body.triggerAttackRelease('D3', 0.09, time, velocity);
-        this.noise.triggerAttackRelease(0.12, time, velocity);
+        spare.body.triggerAttackRelease('D3', 0.09, time, velocity);
+        spare.noise.triggerAttackRelease(0.12, time, velocity);
         break;
       case 'RIM':
-        this.rim.triggerAttackRelease('G5', 0.04, time, velocity);
+        spare.rim.triggerAttackRelease('G5', 0.04, time, velocity);
         break;
       case 'CH':
-        this.closed.triggerAttackRelease(280, 0.04, time, velocity);
+        spare.closed.triggerAttackRelease(280, 0.04, time, velocity);
         break;
       case 'OH':
-        this.open.triggerAttackRelease(240, 0.26, time, velocity);
+        spare.open.triggerAttackRelease(240, 0.26, time, velocity);
         break;
     }
   }
@@ -219,16 +248,7 @@ export class DustyKit {
       for (const hit of hits) this.release(channel, hit);
     this.kitSamples.clear();
     this.decoded.clear();
-    for (const node of [
-      this.kick,
-      this.low,
-      this.high,
-      this.body,
-      this.rim,
-      this.noise,
-      this.closed,
-      this.open,
-    ])
-      node.dispose();
+    this.spare?.dispose();
+    this.spare = null;
   }
 }

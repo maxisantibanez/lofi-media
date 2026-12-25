@@ -20,7 +20,8 @@ import { resolveProgression } from './voiceLeading';
 
 export const MAX_PATTERNS = 256;
 export const MAX_CLIPS = 2048;
-export const MAX_TRACKS = 16;
+/** Far beyond any real song; it only keeps a damaged file from opening. */
+export const MAX_TRACKS = 256;
 /** 1024 bars. */
 export const MAX_SONG_BEATS = 4096;
 

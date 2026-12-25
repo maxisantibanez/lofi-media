@@ -162,6 +162,22 @@ describe('added tracks', () => {
     expect(deserializeLabState(serializeLabState(snapshot))).toEqual(snapshot);
   });
 
+  it('can be as many as the song needs, also as a MIDI file', () => {
+    for (let i = 0; i < 40; i++)
+      expect(duplicateTrack(['chords', 'bass', 'melody', 'drums'][i % 4])).toBeTruthy();
+    const all = tracksOf(state().song);
+    expect(all).toHaveLength(44);
+    expect(new Set(all.map((t) => t.name)).size).toBe(44);
+    const midi = new Midi(buildSongMidi(state(), 'song').toArray());
+    expect(new Set(midi.tracks.map((t) => t.name)).size).toBe(44);
+    for (const { channel } of midi.tracks) {
+      expect(channel).toBeGreaterThanOrEqual(0);
+      expect(channel).toBeLessThan(16);
+    }
+    const snapshot = extractSerializableState(state());
+    expect(readLabState(JSON.parse(JSON.stringify(snapshot)))).toEqual(snapshot);
+  });
+
   it('loop alone in Pattern mode', () => {
     for (const { id, kind } of tracksOf(state().song)) {
       const { ticks } = compileTimeline(state(), 'section', id);
