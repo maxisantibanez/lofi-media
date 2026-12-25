@@ -127,6 +127,9 @@ export interface LabState extends SerializedLabState {
   countIn: boolean;
   /** True while the count-in clicks and no music plays yet. */
   countingIn: boolean;
+  /** Whether bend edits reach every section or only the one on screen. */
+  bendScope: 'song' | 'section';
+  setBendScope: (scope: 'song' | 'section') => void;
   setBend: (patch: Partial<Bend>) => void;
   setBassStyle: (style: BassStyle) => void;
   setDrumKit: (id: string) => void;
@@ -1193,10 +1196,30 @@ function remapRolls(
 const firstActiveBlock = (song: Song) =>
   (song.blocks.find((b) => b.sectionId === song.activeId) ?? song.blocks[0]).id;
 
+const shareBend = (song: Song, bend: Bend): Song => ({
+  ...song,
+  sections: song.sections.map((section) =>
+    section.content
+      ? { ...section, content: { ...section.content, bend } }
+      : section,
+  ),
+});
+
+/** Sections that already differ must not be overwritten by the next edit. */
+export const bendScopeOf = ({ song, bend }: Pick<SerializedLabState, 'song' | 'bend'>) => {
+  const same = JSON.stringify(bend);
+  return song.sections.every(
+    ({ content }) => !content || JSON.stringify(content.bend) === same,
+  )
+    ? ('song' as const)
+    : ('section' as const);
+};
+
 /** Editor state that has to follow a replaced project. */
 export const focusReset = (
-  state: Pick<SerializedLabState, 'song' | 'slots'>,
+  state: Pick<SerializedLabState, 'song' | 'slots' | 'bend'>,
 ) => ({
+  bendScope: bendScopeOf(state),
   selectedSlotId: state.slots[0].id,
   activeSlotIndex: -1,
   activePadBank: 0 as const,
@@ -1218,7 +1241,19 @@ export const useLabStore = create<LabState>((set, get) => ({
   metronome: false,
   countIn: false,
   countingIn: false,
-  setBend: (patch) => set((s) => ({ bend: { ...s.bend, ...patch } })),
+  bendScope: 'song',
+  setBendScope: (bendScope) =>
+    set((s) => ({
+      bendScope,
+      ...(bendScope === 'song' ? { song: shareBend(s.song, s.bend) } : {}),
+    })),
+  setBend: (patch) =>
+    set((s) => {
+      const bend = { ...s.bend, ...patch };
+      return s.bendScope === 'song'
+        ? { bend, song: shareBend(s.song, bend) }
+        : { bend };
+    }),
   setBassStyle: (bassStyle) => set({ bassStyle }),
   setDrumKit: (drumKit) => set({ drumKit }),
   setRoll: (track, notes) =>

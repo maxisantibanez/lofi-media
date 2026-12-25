@@ -85,6 +85,9 @@ export const bendMode = (bend: Bend) =>
 export const maxDepth = (tuning: BendTuning) =>
   ({ key: 7, tape: 3, free: MAX_BEND_DEPTH })[tuning];
 
+/** Share of the drawn height that sounds when a curve in key is too small for a step. */
+const VIBRATO = 0.4;
+
 export interface BendRecipe {
   readonly name: string;
   readonly hint: string;
@@ -321,7 +324,7 @@ export function noteBend(
   if (!curve || tuning !== 'key') return curve;
 
   // A curve too small to reach a neighbour becomes a gentle vibrato around the note.
-  if (!curve.some((v) => Math.abs(v) >= 0.5)) return curve.map((v) => v * 0.3);
+  if (!curve.some((v) => Math.abs(v) >= 0.5)) return curve.map((v) => v * VIBRATO);
   const scale = scaleOf(c.key);
   const others = c.chord.filter((midi) => midi !== c.midi);
   const offsetOf = (step: number) => {
@@ -351,7 +354,8 @@ export function drawnBend(bend: Bend, seed: number, bpm: number): number[] {
   const curve = raw.slice(0, -1);
   if (bendTuning(bend) !== 'key' || bend.depth <= 0) return [...curve];
   const steps = curve.map((v) => v * bend.depth);
-  if (!steps.some((v) => Math.abs(v) >= 0.5)) return [...curve];
+  if (!steps.some((v) => Math.abs(v) >= 0.5))
+    return Array.from(curve, (v) => v * VIBRATO);
   const perBeat = curve.length / bend.lengthBeats;
   const glide = ((bend.glide ?? DEFAULT_GLIDE) * bpm * perBeat) / 60;
   return Array.from(holdAndGlide(steps, glide, (n) => n), (v) => v / bend.depth);

@@ -57,7 +57,7 @@ describe('in key', () => {
         for (const line of play(bendOf({ shape, mode, depth: 2 }))) {
           const inTune = line!.filter(
             (v) =>
-              Math.abs(v - Math.round(v)) < 0.16 &&
+              Math.abs(v - Math.round(v)) < 0.21 &&
               C_MAJOR.includes(Math.round(v) % 12),
           ).length;
           expect(inTune / line!.length).toBeGreaterThan(0.6);
@@ -104,7 +104,7 @@ describe('in key', () => {
     const line = noteBend(bendOf({ shape: 'vibrato', depth: 1 }), context())!;
     const peak = Math.max(...line.map(Math.abs));
     expect(peak).toBeGreaterThan(0.05);
-    expect(peak).toBeLessThan(0.16);
+    expect(peak).toBeLessThan(0.21);
   });
 });
 

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { MAX_SECTIONS } from '../engine/song';
 import { clearHistory, undo, useHistory } from './history';
 import { makeVariation, renameSection, setLane } from './songActions';
-import { useLabStore } from './useLabStore';
+import { extractSerializableState, useLabStore } from './useLabStore';
 
 const lab = () => useLabStore.getState();
 const laneKeys = () =>
@@ -99,4 +99,36 @@ it('ignores notes played during the count-in', () => {
   useLabStore.setState({ countingIn: false });
   lab().recordLiveMelodyStep(72);
   expect(lab().melody.notes?.some((n) => n.midi === 72)).toBe(true);
+});
+
+describe('bend scope', () => {
+  const lab = () => useLabStore.getState();
+  const depths = () =>
+    lab().song.sections.map(({ content }) => (content ?? lab()).bend.depth);
+  beforeEach(() => {
+    lab().loadPreset('late-night-walk');
+    clearHistory();
+  });
+
+  it('reaches every section by default, and a drag is still one undo step', () => {
+    for (const depth of [2, 3, 4]) lab().setBend({ enabled: true, depth });
+    expect(depths()).toEqual([4, 4, 4, 4]);
+    expect(lab().song.sections[0].content?.bend.enabled).toBe(true);
+    undo();
+    expect(depths()).toEqual([1, 1, 1, 1]);
+    expect(useHistory.getState().canUndo).toBe(false);
+  });
+
+  it('can stay in one section and does not overwrite it after reloading', () => {
+    lab().setBendScope('section');
+    lab().setBend({ depth: 5 });
+    expect(depths()).toEqual([1, 5, 1, 1]);
+    lab().hydrateFromSerialized(extractSerializableState(lab()));
+    expect(lab().bendScope).toBe('section');
+    lab().setBendScope('song');
+    expect(depths()).toEqual([5, 5, 5, 5]);
+    undo();
+    expect(depths()).toEqual([1, 5, 1, 1]);
+    expect(lab().bendScope).toBe('section');
+  });
 });

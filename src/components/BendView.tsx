@@ -114,6 +114,8 @@ export function BendView() {
   const seed = useLabStore((s) => s.humanize.seed);
   const bpm = useLabStore((s) => s.bpm);
   const setBend = useLabStore((s) => s.setBend);
+  const scope = useLabStore((s) => s.bendScope);
+  const setScope = useLabStore((s) => s.setBendScope);
   const section = useLabStore(
     (s) => s.song.sections.find((x) => x.id === s.song.activeId)!.name,
   );
@@ -171,7 +173,7 @@ export function BendView() {
     <section className="bend panel workspace-view" aria-label="Chord bend">
       <div className="rail">
         <h2>
-          Chord bend <em>{section}</em>
+          Chord bend <em>{scope === 'song' ? 'Whole song' : section}</em>
         </h2>
         <small>{TUNINGS.find((t) => t.id === tuning)!.hint}</small>
         <button type="button" className="key" onClick={audition}>
@@ -215,6 +217,26 @@ export function BendView() {
               {r.name}
             </button>
           ))}
+        </div>
+        <div role="group" aria-label="Where the bend applies">
+          <button
+            type="button"
+            className="key"
+            aria-pressed={scope === 'song'}
+            title="Use this bend in every section"
+            onClick={() => setScope('song')}
+          >
+            Whole song
+          </button>
+          <button
+            type="button"
+            className="key"
+            aria-pressed={scope === 'section'}
+            title={`Change the bend in ${section} and leave the other sections as they are`}
+            onClick={() => setScope('section')}
+          >
+            Only {section}
+          </button>
         </div>
         <div role="group" aria-label="Bend tuning">
           {TUNINGS.map((t) => (

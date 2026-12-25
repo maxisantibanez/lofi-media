@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { sectionBeats, sectionContent } from '../engine/song';
 import type { SerializedLabState } from '../types/music';
-import { useLabStore, type LabState } from './useLabStore';
+import { bendScopeOf, useLabStore, type LabState } from './useLabStore';
 
 const KEYS = [
   'slots',
@@ -67,6 +67,7 @@ function collectChanges(
 // Arrangement and note edits arrive one at a time, never as a stream.
 const DISCRETE = /^(song|customChordNotes|melody\.notes)(\.|$)/;
 const TYPED = /^(slots\.\d+\.symbol|activePresetId)$/;
+const SHARED_BEND = /^song\.sections\.\d+\.content\.bend/;
 const belongs = (path: string, gesturePaths: ReadonlySet<string>) =>
   gesturePaths.has(path) ||
   // The first move of a bend point creates the whole list of heights.
@@ -81,7 +82,14 @@ useLabStore.subscribe((state, previous) => {
       numeric = false;
   if (!changed.size) return;
   const time = Date.now();
-  const paths = [...changed];
+  // A bend shared by the whole song changes in every section at once.
+  // Copying it to the other sections, without moving it, stays an edit of the song.
+  const shared = state.bend !== previous.bend;
+  const paths = [
+    ...new Set(
+      [...changed].map((p) => (shared ? p.replace(SHARED_BEND, 'bend') : p)),
+    ),
+  ];
   const discrete = paths.some((path) => DISCRETE.test(path));
   const typing = paths.every((path) => TYPED.test(path));
   // One knob can move several values, such as a macro, and some of them stop at their limits.
@@ -136,6 +144,7 @@ function restore(target: Snapshot) {
     useLabStore.setState((s) => ({
       ...target,
       ...clampPosition(target, s),
+      bendScope: s.bendScope === 'song' ? bendScopeOf(target) : s.bendScope,
       selectedSlotId: target.slots.some((slot) => slot.id === s.selectedSlotId)
         ? s.selectedSlotId
         : target.slots[0].id,
