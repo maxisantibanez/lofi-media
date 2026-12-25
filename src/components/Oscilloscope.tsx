@@ -135,13 +135,15 @@ export function Oscilloscope({ active = true }: { active?: boolean }) {
           <button
             key={name}
             type="button"
+            title={name}
+            aria-label={name}
             aria-pressed={view === i}
             onClick={() => {
               mode.current = i;
               setView(i);
             }}
           >
-            {name}
+            {name.split(' ').find((word) => !/^(3d|harmonic|oled)$/i.test(word))}
           </button>
         ))}
       </div>

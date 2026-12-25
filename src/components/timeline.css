@@ -20,38 +20,6 @@
 [data-track='melody'] { --tone: #b9a3f5; }
 [data-track='drums'] { --tone: #6fcfe0; }
 
-/* Small monitor under the browser: a click changes the picture. */
-.stage-side .scope {
-  height: 92px;
-  min-height: 0;
-  flex-shrink: 0;
-  border-width: 3px;
-  border-radius: 8px;
-}
-.stage-side .modes {
-  top: 2px;
-  left: 8px;
-  right: 8px;
-  gap: 6px;
-  justify-content: space-between;
-  font-size: 8.5px;
-  letter-spacing: 0;
-}
-.stage-side .modes button {
-  padding: 4px 0 2px;
-  border-bottom-width: 1px;
-}
-.stage-side .readout {
-  left: 8px;
-  right: 8px;
-  bottom: 5px;
-  font-size: 9px;
-}
-.stage-side .meter {
-  width: 52px;
-  height: 7px;
-}
-
 /* Browser */
 .browser {
   flex: 1;
@@ -852,6 +820,61 @@ button.shelf-add:hover {
 .console > header .play {
   width: 84px;
 }
+/* The monitor fills the space the buttons leave. Its views show up under the pointer. */
+.console > header .scope {
+  flex: 1 1 150px;
+  min-width: 150px;
+  max-width: 420px;
+  height: 44px;
+  min-height: 0;
+  border-width: 2px;
+  border-radius: 7px;
+}
+.console > header .modes {
+  z-index: 1;
+  inset: 0;
+  align-items: center;
+  justify-content: space-around;
+  gap: 4px;
+  padding: 0 6px;
+  background: #07110ed9;
+  font-size: 10px;
+  letter-spacing: 0;
+  opacity: 0;
+}
+.console > header .scope:hover .modes,
+.console > header .scope:has(:focus-visible) .modes {
+  opacity: 1;
+}
+/* A finger cannot hover, so there the views stay in sight. */
+@media (hover: none) {
+  .console > header .modes {
+    opacity: 1;
+    background: none;
+  }
+  .console > header .readout {
+    display: none;
+  }
+}
+.console > header .scope:hover .readout,
+.console > header .scope:has(:focus-visible) .readout {
+  opacity: 0;
+}
+.console > header .modes button {
+  padding: 5px 2px 3px;
+  border-bottom-width: 1px;
+}
+.console > header .readout {
+  left: 7px;
+  right: 7px;
+  bottom: 3px;
+  font-size: 8.5px;
+  letter-spacing: 0;
+}
+.console > header .meter {
+  width: 40px;
+  height: 6px;
+}
 .console > header .picker {
   width: 100px;
 }
@@ -1286,8 +1309,31 @@ button.shelf-add:hover {
   grid-area: 2 / 1;
   padding-left: 13px;
 }
-@media (max-width: 1400px) {
+@media (max-width: 1560px) {
+  .console > header .readout {
+    display: none;
+  }
   .console > header h1 span {
     display: none;
+  }
+}
+@media (max-width: 1400px) {
+  .console > header .scope {
+    flex-basis: 84px;
+    min-width: 84px;
+  }
+  .console > header .modes {
+    gap: 0;
+    padding: 0;
+    font-size: 8.5px;
+  }
+  .console > header .preset {
+    width: 126px;
+  }
+  .console > header .key {
+    padding: 0 8px;
+  }
+  .console > header .play {
+    width: 74px;
   }
 }

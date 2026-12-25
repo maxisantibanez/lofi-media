@@ -3,7 +3,6 @@ import { Browser } from './components/Browser';
 import { Dock } from './components/Dock';
 import { InstrumentPicker } from './components/InstrumentPicker';
 import { KeyboardPlayController } from './components/KeyboardPlayController';
-import { Oscilloscope } from './components/Oscilloscope';
 import { useLayout } from './components/layout';
 import { Timeline } from './components/Timeline';
 import { TransportBar } from './components/TransportBar';
@@ -123,7 +122,6 @@ export function App() {
         {browser && (
           <div className="stage-side">
             <Browser />
-            <Oscilloscope />
           </div>
         )}
         <Timeline />

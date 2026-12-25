@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { PRESETS } from '../data/presets';
 import { Library } from './Library';
+import { Oscilloscope } from './Oscilloscope';
 import { audioEngine } from '../engine/audioEngine';
 import { findPattern, openPatternId } from '../engine/song';
 import { downloadSongMidi } from '../engine/midiExporter';
@@ -397,6 +398,8 @@ export const TransportBar: React.FC = () => {
         New
       </button>
       <Library />
+      {/* A phone has no room for it, and drawing it there would only drain the battery. */}
+      {window.innerWidth >= 680 && <Oscilloscope />}
       <button
         className="key export"
         onClick={() =>
