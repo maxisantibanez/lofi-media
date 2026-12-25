@@ -24,7 +24,7 @@ const LABELS: Record<ChannelSubView, string> = {
 const MAIN_LABELS: Partial<Record<ChannelKind, string>> = {
   chords: 'Chords',
   bass: 'Line',
-  melody: 'Melody',
+  melody: 'Piano roll',
   drums: 'Steps & kit',
 };
 
@@ -53,6 +53,8 @@ export function ViewBar() {
   const uses = useLabStore((s) =>
     open ? s.song.clips.filter((c) => c.patternId === open.id).length : 0,
   );
+  const playing = useLabStore((s) => s.isPlaying);
+  const listening = useLabStore((s) => s.isPlaying && s.playMode === 'section');
   const dock = useLayout((s) => s.dock);
   const [renaming, setRenaming] = useState(false);
   const solo = Object.values(mix).some((strip) => strip.solo);
@@ -125,6 +127,24 @@ export function ViewBar() {
               {open.name}
             </button>
           )}
+          <button
+            type="button"
+            className="view-listen"
+            aria-pressed={listening}
+            title={
+              listening ? 'Stop' : 'Loop only this pattern, without the other instruments'
+            }
+            onClick={() => {
+              if (listening) return audioEngine.stop();
+              useLabStore.setState({ playMode: 'section' });
+              if (!playing) void audioEngine.start();
+            }}
+          >
+            <svg viewBox="0 0 12 12" width="10" fill="currentColor" aria-hidden="true">
+              <path d={listening ? 'M1 1h10v10H1z' : 'M2 1l9 5-9 5z'} />
+            </svg>
+            {listening ? 'Stop' : 'Listen'}
+          </button>
           <small>
             {uses > 1 ? `changes ${uses} clips` : uses ? 'in 1 clip' : 'not in the song yet'}
           </small>

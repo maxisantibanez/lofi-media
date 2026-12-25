@@ -302,6 +302,17 @@ describe('audioEngine audit', () => {
       slots,
       bpm: 120,
       humanize: { ...store.humanize, strumMs: 0, timingJitterMs: 0, swing: 0 },
+      playMode: 'song',
+      cursorBeat: 0,
+      song: {
+        ...store.song,
+        clips: (['chords', 'melody'] as const).map((kind) => ({
+          id: kind,
+          patternId: store.song.active[kind],
+          start: 0,
+          length: 4,
+        })),
+      },
     });
     const play = vi.spyOn(ModularPolySynth.prototype, 'triggerAttackRelease');
     try {

@@ -328,7 +328,7 @@ describe('transport', () => {
   it('M5 clicks on the bars of the song, and on those of the patterns alone', async () => {
     oneBarSong(block('a'), block('b'));
     const rest = '0'.repeat(16);
-    // Three beats of chords, and beats of one bar: the longest pattern sets the loop.
+    // The selected track, with three beats of chords, sets the length of the loop.
     set((s) => ({
       slots: [{ ...s.slots[0], beats: 3 }],
       // Silent, because the rim shares the mocked synth of the click.
@@ -347,7 +347,7 @@ describe('transport', () => {
     audio.clicks.length = 0;
     set({ playMode: 'section' });
     step(24);
-    expect(audio.clicks).toEqual(['C6', 'G5', 'G5', 'G5', 'C6', 'G5']);
+    expect(audio.clicks).toEqual(['C6', 'G5', 'G5', 'C6', 'G5', 'G5']);
   });
 
   it('counts in before the music and reports it', async () => {

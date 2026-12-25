@@ -1,6 +1,5 @@
 import {
   tracks,
-  type AddedTrack,
   type AutomationPoint,
   type Bend,
   type ChordSlot,
@@ -12,6 +11,7 @@ import {
   type SerializedLabState,
   type Song,
   type Track,
+  type TrackInfo,
 } from '../types/music';
 import { defaultBend } from './bend';
 import { FILL_STEPS, pickFill, type FillStep } from './drumEngine';
@@ -20,7 +20,7 @@ import { resolveProgression } from './voiceLeading';
 
 export const MAX_PATTERNS = 256;
 export const MAX_CLIPS = 2048;
-export const MAX_ADDED_TRACKS = 12;
+export const MAX_TRACKS = 16;
 /** 1024 bars. */
 export const MAX_SONG_BEATS = 4096;
 
@@ -43,20 +43,20 @@ export const trackContent = (
     TRACK_KEYS[track].map((key) => [key, state[key] ?? null]),
   );
 
-export interface TrackInfo extends AddedTrack {
-  readonly added: boolean;
-}
-const BUILT_IN: readonly TrackInfo[] = tracks.map((kind) => ({
+const DEFAULT_TRACKS: readonly TrackInfo[] = tracks.map((kind) => ({
   id: kind,
   kind,
   name: kind[0].toUpperCase() + kind.slice(1),
-  added: false,
 }));
 /** Every track of a song, from top to bottom. */
 export const tracksOf = (song: Pick<Song, 'tracks'>): readonly TrackInfo[] =>
-  song.tracks?.length
-    ? [...BUILT_IN, ...song.tracks.map((t) => ({ ...t, added: true }))]
-    : BUILT_IN;
+  song.tracks ?? DEFAULT_TRACKS;
+/** First track of a kind: the one that leads and that generated songs are written on. */
+export const mainTrack = (song: Pick<Song, 'tracks'>, kind: Track) =>
+  tracksOf(song).find((t) => t.kind === kind);
+/** The track field of a clip: nothing on a default track. */
+export const onTrack = ({ id, kind }: Pick<TrackInfo, 'id' | 'kind'>) =>
+  id === kind ? {} : { track: id };
 export const findTrack = (song: Pick<Song, 'tracks'>, id: string) =>
   tracksOf(song).find((t) => t.id === id);
 
@@ -198,11 +198,13 @@ function harmony(
   total: number,
 ): ResolvedChord[] {
   const out: ResolvedChord[] = [];
-  const open = findPattern(
-    state.song,
-    openPatternId(state.song, findTrack(state.song, 'chords')!),
-  );
-  const { slots: openSlots } = patternContent(state, open);
+  const lead = mainTrack(state.song, 'chords');
+  const openSlots = lead
+    ? patternContent(
+        state,
+        findPattern(state.song, openPatternId(state.song, lead)),
+      ).slots
+    : state.slots;
   const lay = (clip: Clip, slots: readonly ChordSlot[]) => {
     const chords = resolveProgression(slots, state.voiceLeading);
     eachRepeat(clip, chordBeats(slots), (base) => {
@@ -238,10 +240,14 @@ function harmony(
 
 const SILENT_MELODY = { enabled: false } as const;
 
-/** Lays patterns on the sixteenth grid that sound, screen and MIDI export share. */
+/**
+ * Lays patterns on the sixteenth grid that sound, screen and MIDI export share.
+ * `section` loops what a track works on, or what all of them do when none is given.
+ */
 export function compileTimeline(
   state: SerializedLabState,
   mode: 'section' | 'song',
+  only?: string,
 ): Timeline {
   const { song, bpm } = state;
   const inSong = mode === 'song';
@@ -251,16 +257,17 @@ export function compileTimeline(
     total = songBeats(song);
     clips = [...song.clips].sort((a, b) => a.start - b.start);
   } else {
-    // What every track works on, together, as long as the longest of them.
-    const open = tracksOf(song).map((track) => ({
-      track,
-      pattern: findPattern(song, openPatternId(song, track)),
-    }));
-    total = Math.max(...open.map((o) => patternBeats(state, o.pattern)));
+    const open = tracksOf(song)
+      .filter((track) => !only || track.id === only)
+      .map((track) => ({
+        track,
+        pattern: findPattern(song, openPatternId(song, track)),
+      }));
+    total = Math.max(0.25, ...open.map((o) => patternBeats(state, o.pattern)));
     clips = open.map(({ track, pattern }) => ({
       id: `open-${track.id}-${pattern.id}`,
       patternId: pattern.id,
-      ...(track.added ? { track: track.id } : {}),
+      ...onTrack(track),
       start: 0,
       length: total,
     }));

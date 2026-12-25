@@ -1,5 +1,5 @@
 import * as Tone from 'tone';
-import { trackFor, useLabStore } from '../store/useLabStore';
+import { patternTrack, trackFor, useLabStore } from '../store/useLabStore';
 import type { FxBusId, FxStereoTelemetry } from '../types/fx';
 import {
   type Channel,
@@ -27,6 +27,7 @@ import {
   type Timeline,
 } from './song';
 import { ModularPolySynth, type VoiceBend } from './synthEngine';
+import type { SynthPatch } from '../types/synth';
 import { resolveProgression } from './voiceLeading';
 
 /** Longest wait before Play for strings that are not rendered yet; the rest follows. */
@@ -70,11 +71,15 @@ class AudioEngine {
 
   private syncMix(mix: Mixer, masterMix: MasterMix) {
     const anySolo = Object.values(mix).some((strip) => strip.solo);
+    // A pattern plays alone, so the solo of another track must not silence it.
+    const state = useLabStore.getState();
+    const alone = state.playMode === 'section' && patternTrack(state)?.id;
     for (const [track, fader] of this.faders) {
       const panner = this.panners.get(track);
       const strip = mix[track];
       if (!strip) continue;
-      const audible = !strip.muted && (!anySolo || strip.solo);
+      const audible =
+        !strip.muted && (!anySolo || strip.solo || alone === track);
       const volume = this.automated.get(`vol:${track}`) ?? strip.volume;
       fader.gain.rampTo(audible ? volume : 0, 0.04);
       panner?.pan.rampTo(this.automated.get(`pan:${track}`) ?? strip.pan, 0.04);
@@ -185,7 +190,11 @@ class AudioEngine {
     const state = useLabStore.getState();
     const before = this.timeline.ticks[this.current];
     const old = this.compiled;
-    this.timeline = compileTimeline(state, state.playMode);
+    this.timeline = compileTimeline(
+      state,
+      state.playMode,
+      patternTrack(state)?.id ?? 'none',
+    );
     this.compiled = state;
     if (!this.initialized) return;
     this.prepareVoices();
@@ -622,6 +631,9 @@ class AudioEngine {
     );
 
     this.unsubscribeStore = useLabStore.subscribe((state, prevState) => {
+      const otherPattern =
+        state.playMode === 'section' &&
+        patternTrack(state)?.id !== patternTrack(prevState)?.id;
       const tracksChanged = state.song.tracks !== prevState.song.tracks;
       if (tracksChanged && this.fxEngine) {
         this.syncTracks();
@@ -637,7 +649,8 @@ class AudioEngine {
         state.drums !== prevState.drums ||
         state.bassStyle !== prevState.bassStyle ||
         state.bassNotes !== prevState.bassNotes || state.bend !== prevState.bend ||
-        state.song !== prevState.song || state.playMode !== prevState.playMode
+        state.song !== prevState.song || state.playMode !== prevState.playMode ||
+        otherPattern
       )
         this.compile();
       if (!this.initialized) return;
@@ -649,6 +662,8 @@ class AudioEngine {
         if (state.playMode === 'section') this.clearAutomation();
       }
       if (
+        otherPattern ||
+        state.playMode !== prevState.playMode ||
         state.mix !== prevState.mix ||
         state.masterMix !== prevState.masterMix
       ) {
@@ -955,6 +970,40 @@ class AudioEngine {
     }
   }
 
+  private guest: { synth: ModularPolySynth; output: Tone.Gain } | null = null;
+
+  /** Plays a sound that no track has loaded, to choose among instruments. */
+  async previewSound(patch: SynthPatch): Promise<void> {
+    await this.ensureInitialized();
+    const { mix, masterMix, bpm } = useLabStore.getState();
+    this.endGuest();
+    this.fxEngine?.restore();
+    this.syncMix(mix, masterMix);
+    const output = new Tone.Gain(0.8);
+    output.connect(this.fxEngine!.getBusInput('master'));
+    const synth = new ModularPolySynth(patch.track, patch, output, bpm);
+    const guest = { synth, output };
+    this.guest = guest;
+    const [gap, length, notes] = {
+      chords: [0.03, 1.4, [53, 57, 60, 64]] as const,
+      melody: [0.24, 0.4, [72, 76, 79]] as const,
+      bass: [0.4, 0.4, [41, 48]] as const,
+    }[patch.track];
+    const now = Tone.now() + 0.02;
+    notes.forEach((midi, i) =>
+      synth.triggerAttackRelease(midi, length, now + i * gap, 0.75, 'preview'),
+    );
+    void pause(5000).then(() => {
+      if (this.guest === guest) this.endGuest();
+    });
+  }
+
+  private endGuest() {
+    this.guest?.synth.dispose();
+    this.guest?.output.dispose();
+    this.guest = null;
+  }
+
   async auditionSynth(track: string): Promise<void> {
     await this.ensureInitialized();
     const state = useLabStore.getState();
@@ -1033,6 +1082,7 @@ class AudioEngine {
   dispose(): void {
     this.releaseAllLiveMelody();
     this.stop();
+    this.endGuest();
     this.kitGeneration++;
     this.fading = null;
     this.automated.clear();

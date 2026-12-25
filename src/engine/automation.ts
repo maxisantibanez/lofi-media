@@ -29,10 +29,7 @@ export function automationTargets(
     readonly song: Pick<Song, 'tracks'>;
   },
 ): AutomationTarget[] {
-  const all = tracksOf(state.song).map(({ id, name, added }) => ({
-    track: id,
-    name: added ? name : id,
-  }));
+  const all = tracksOf(state.song).map(({ id, name }) => ({ track: id, name }));
   const names = new Map(all.map(({ track, name }) => [track, name]));
   const targets: AutomationTarget[] = all.map(({ track, name }) => ({
     key: `vol:${track}`,

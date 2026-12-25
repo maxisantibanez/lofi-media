@@ -13,9 +13,11 @@ vi.mock('../engine/audioEngine', async () => {
 
 import { findPattern } from '../engine/song';
 import { clearHistory, undo } from '../store/history';
+import { deleteClips, duplicateTrack } from '../store/songActions';
 import { useLabStore } from '../store/useLabStore';
 import type { Track } from '../types/music';
 import { Browser } from './Browser';
+import { InstrumentPicker } from './InstrumentPicker';
 import { Timeline } from './Timeline';
 
 const initial = useLabStore.getState();
@@ -179,9 +181,9 @@ describe('touch', () => {
 describe('tracks', () => {
   it('adds, renames, mutes and deletes a track', () => {
     render(<Timeline />);
-    fireEvent.click(button('+ Add track'));
-    fireEvent.click(screen.getByRole('menuitem', { name: /^Melody/ }));
-    const [track] = state().song.tracks!;
+    act(() => void duplicateTrack('melody'));
+    const track = state().song.tracks!.at(-1)!;
+    act(() => deleteClips(state().song.clips.map((c) => c.id)));
     const own = () => document.querySelector(`[data-lane="${track.id}"]`)!;
     fireEvent.pointerDown(own(), { clientX: 0, button: 0 });
     fireEvent.pointerUp(lanes(), { clientX: 0 });
@@ -199,6 +201,37 @@ describe('tracks', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Delete track' }));
     expect(own()).toBeNull();
     expect(state().activeChannel).toBe('melody');
+  });
+});
+
+describe('instruments', () => {
+  it('finds one, loads it on a new track and replaces it', () => {
+    render(
+      <>
+        <Timeline />
+        <InstrumentPicker />
+      </>,
+    );
+    fireEvent.click(button('+ Add instrument'));
+    fireEvent.change(screen.getByLabelText('Search instruments'), {
+      target: { value: 'koto' },
+    });
+    const add = () =>
+      document.querySelector<HTMLButtonElement>('.picker-add')!;
+    fireEvent.click(add());
+    const track = state().song.tracks!.at(-1)!;
+    expect(track).toMatchObject({ kind: 'melody', name: 'Cyber Koto' });
+    expect(state().activeChannel).toBe(track.id);
+    expect(state().melody.notes).toEqual([]);
+
+    fireEvent.click(button('Cyber Koto options'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Change the instrument' }));
+    fireEvent.change(screen.getByLabelText('Search instruments'), {
+      target: { value: 'reese' },
+    });
+    fireEvent.click(add());
+    expect(state().song.tracks).toHaveLength(5);
+    expect(state().synths[track.id].id).toBe('night-reese');
   });
 });
 
@@ -275,7 +308,7 @@ describe('keyboard', () => {
     render(<Timeline />);
     fireEvent.click(button('Add point'));
     const dot = document.activeElement as HTMLElement;
-    expect(dot.getAttribute('aria-label')).toMatch(/^chords volume, bar 3, beat 2: /);
+    expect(dot.getAttribute('aria-label')).toMatch(/^Chords volume, bar 3, beat 2: /);
     const level = Math.round(state().mix.chords.volume * 100);
     expect(dot.getAttribute('data-value')).toBe(`${level}%`);
     fireEvent.click(button('Add point'));

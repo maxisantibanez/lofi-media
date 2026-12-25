@@ -9,6 +9,7 @@ import {
   createDefaultSynthState,
   getSynthPreset,
   normalizeSynthPatch,
+  SYNTH_PRESETS_BY_TRACK,
 } from '../data/synthPresets';
 import { DEFAULT_KIT, DRUM_KITS } from '../engine/drumKits';
 import { defaultDrums, patterns } from '../engine/drumEngine';
@@ -44,13 +45,14 @@ import {
   type SectionSong,
 } from '../engine/arranger';
 import {
-  MAX_ADDED_TRACKS,
+  MAX_TRACKS,
   MAX_CLIPS,
   MAX_PATTERNS,
   MAX_SONG_BEATS,
   TRACK_KEYS,
   chordBeats,
   findTrack,
+  mainTrack,
   tracksOf,
 } from '../engine/song';
 import {
@@ -72,7 +74,6 @@ import {
   COMP_PATTERNS,
   channels,
   tracks,
-  type AddedTrack,
   type AutomationPoint,
   type BassStyle,
   type Bend,
@@ -93,6 +94,7 @@ import {
   type SerializedLabState,
   type Song,
   type Track,
+  type TrackInfo,
 } from '../types/music';
 import {
   MAX_MOD_ROUTES,
@@ -136,20 +138,35 @@ export const channelKind = (
     ? channel
     : (findTrack(song, channel)?.kind ?? null);
 
-/** Channels in the order of their number keys. Added tracks come after the fixed ones. */
+/** Channels in the order of their number keys. */
 export const shortcutChannels = (
   song: Pick<Song, 'tracks'>,
 ): readonly StudioChannel[] => [
-  ...STUDIO_CHANNELS,
-  ...(song.tracks ?? []).map((t) => t.id),
+  ...tracksOf(song).map((t) => t.id),
+  'master',
+  'mix',
 ];
 
-/** The track of a kind that the editors work on: the selected one, or the built-in one. */
+/** The track of a kind that the editors work on: the selected one, or the first. */
 export const trackFor = (
   { song, activeChannel }: Pick<LabState, 'song' | 'activeChannel'>,
   kind: Track,
 ): string =>
-  channelKind(song, activeChannel) === kind ? activeChannel : kind;
+  channelKind(song, activeChannel) === kind
+    ? activeChannel
+    : (mainTrack(song, kind)?.id ?? kind);
+
+/** The track that Pattern mode plays: the last one selected. */
+export const patternTrack = ({
+  song,
+  activeChannel,
+  lastTrack,
+}: Pick<LabState, 'song' | 'activeChannel' | 'lastTrack'>):
+  | TrackInfo
+  | undefined =>
+  findTrack(song, activeChannel) ??
+  findTrack(song, lastTrack) ??
+  tracksOf(song)[0];
 
 export interface LiveNoteInfo {
   readonly note: string;
@@ -182,6 +199,8 @@ export interface LabState extends SerializedLabState {
   setMix: (track: string, patch: Partial<Mixer[string]>) => void;
   setMasterMix: (patch: Partial<MasterMix>) => void;
   activeChannel: StudioChannel;
+  /** Track selected before the master or the mixer. */
+  lastTrack: string;
   channelSubView: ChannelSubView;
   lastViews: Partial<Record<StudioChannel, ChannelSubView>>;
   setActiveChannel: (channel: StudioChannel, view?: ChannelSubView) => void;
@@ -644,17 +663,17 @@ export function dropStaleLanes(song: Song, rack: FxRackState): Song {
 function readFxRack(
   raw: unknown,
   fx: FxParams,
-  added: readonly AddedTrack[],
+  all: readonly TrackInfo[],
 ): FxRackState | null {
   if (raw === undefined)
     return {
-      ...createDefaultFxRack(fx),
-      ...Object.fromEntries(added.map(({ id }) => [id, []])),
+      ...Object.fromEntries(all.map(({ id }) => [id, []])),
+      master: createDefaultFxRack(fx).master,
     };
   if (!isRecord(raw)) return null;
 
   const out = {} as Record<FxBusId, FxInstance[]>;
-  for (const bus of [...FX_BUS_IDS, ...added.map((t) => t.id)]) {
+  for (const bus of [...all.map((t) => t.id), 'master']) {
     const rawList = raw[bus];
     if (rawList === undefined) {
       out[bus] = [];
@@ -696,21 +715,32 @@ function readFxRack(
   return out;
 }
 
-/** Sounds that sit next to the built-in ones instead of doubling them. */
-export const newTrackSound = (kind: SynthTrackId) =>
-  getSynthPreset(
-    kind,
-    { chords: 'juno-tape-pad', melody: 'tape-flute', bass: 'sub-sine' }[kind],
-  );
+export const SOUND_KINDS = ['chords', 'melody', 'bass'] as const;
+
+/** Any sound can play any kind of track, so the ones made for it only come first. */
+export function findSound(id: string, kind: SynthTrackId): SynthPatch {
+  for (const from of [kind, ...SOUND_KINDS.filter((k) => k !== kind)]) {
+    const found = [
+      ...readUserPatches(from),
+      ...SYNTH_PRESETS_BY_TRACK[from],
+    ].find((p) => p.id === id);
+    if (found)
+      return from === kind
+        ? cloneSynthPatch(found)
+        : normalizeSynthPatch(found, found, kind);
+  }
+  return getSynthPreset(kind, id);
+}
 
 function readSynthState(
   raw: unknown,
   melodyInstrument: MelodyInstrumentId,
-  added: readonly AddedTrack[],
+  all: readonly TrackInfo[],
 ): SynthState | null {
-  const defaults = createDefaultSynthState(melodyInstrument);
-  for (const { id, kind } of added)
-    if (kind !== 'drums') defaults[id] = newTrackSound(kind);
+  const sounds = createDefaultSynthState(melodyInstrument);
+  const defaults: SynthState = {};
+  for (const { id, kind } of all)
+    if (kind !== 'drums') defaults[id] = cloneSynthPatch(sounds[kind]);
   if (raw === undefined) return defaults;
   if (!isRecord(raw)) return null;
   return Object.fromEntries(
@@ -891,14 +921,14 @@ const PLACEHOLDER_SLOTS = [
   { id: 'slot-1', symbol: 'C', beats: 4, octaveOffset: 0, muted: false },
 ];
 
-function readTracks(raw: unknown): AddedTrack[] | null {
-  if (!Array.isArray(raw) || raw.length > MAX_ADDED_TRACKS) return null;
-  const out: AddedTrack[] = [];
+function readTracks(raw: unknown): TrackInfo[] | null {
+  if (!Array.isArray(raw) || raw.length > MAX_TRACKS) return null;
+  const out: TrackInfo[] = [];
   for (const t of raw) {
     if (
       !isRecord(t) ||
       typeof t.id !== 'string' ||
-      !/^[a-z]+-[\w-]{1,40}$/.test(t.id) ||
+      (t.id !== t.kind && !/^[a-z]+-[\w-]{1,40}$/.test(t.id)) ||
       out.some((other) => other.id === t.id) ||
       !tracks.includes(t.kind as Track) ||
       typeof t.name !== 'string' ||
@@ -916,8 +946,8 @@ function readTracks(raw: unknown): AddedTrack[] | null {
 }
 
 function readSong(raw: Record<string, unknown>): Song | null {
-  const added = raw.tracks === undefined ? undefined : readTracks(raw.tracks);
-  if (added === null) return null;
+  const listed = raw.tracks === undefined ? undefined : readTracks(raw.tracks);
+  if (listed === null) return null;
   if (
     !Array.isArray(raw.patterns) ||
     !Array.isArray(raw.clips) ||
@@ -941,7 +971,7 @@ function readSong(raw: Record<string, unknown>): Song | null {
   }
   const clips: Clip[] = [];
   const ends: Record<string, number> = {};
-  const all = tracksOf({ tracks: added });
+  const all = tracksOf({ tracks: listed });
   for (const c of raw.clips) {
     const pattern =
       isRecord(c) && patterns.find((p) => p.id === c.patternId);
@@ -953,8 +983,10 @@ function readSong(raw: Record<string, unknown>): Song | null {
       !onGrid(c.start, 0, MAX_SONG_BEATS) ||
       !onGrid(c.length, 0.25, MAX_SONG_BEATS) ||
       (c.offset !== undefined && !onGrid(c.offset, 0, 256)) ||
-      (c.track !== undefined &&
-        !added?.some((t) => t.id === c.track && t.kind === pattern.track)) ||
+      c.track === pattern.track ||
+      !all.some(
+        (t) => t.id === (c.track ?? pattern.track) && t.kind === pattern.track,
+      ) ||
       (c.muted !== undefined && typeof c.muted !== 'boolean') ||
       (c.fill !== undefined && typeof c.fill !== 'boolean')
     )
@@ -1001,7 +1033,7 @@ function readSong(raw: Record<string, unknown>): Song | null {
   }
   return (
     automation && {
-      ...(added ? { tracks: added } : {}),
+      ...(listed ? { tracks: listed } : {}),
       ...(opens ? { opens } : {}),
       active,
       patterns,
@@ -1158,13 +1190,13 @@ function readMixState(
   data: Record<string, unknown>,
   fx: FxParams,
   instrument: MelodyInstrumentId,
-  added: readonly AddedTrack[],
+  all: readonly TrackInfo[],
 ) {
   const levels = data.mix ?? defaultMix;
   if (!isRecord(levels)) return null;
   const mix: Mixer = {};
-  for (const { id: track, kind, added: extra } of tracksOf({ tracks: added })) {
-    const level = levels[track] ?? (extra ? defaultMix[kind] : undefined);
+  for (const { id: track } of all) {
+    const level = levels[track];
     if (
       !isRecord(level) ||
       typeof level.volume !== 'number' ||
@@ -1197,10 +1229,10 @@ function readMixState(
     };
   }
 
-  const fxRack = readFxRack(data.fxRack, fx, added);
+  const fxRack = readFxRack(data.fxRack, fx, all);
   if (!fxRack) return null;
 
-  const synths = readSynthState(data.synths, instrument, added);
+  const synths = readSynthState(data.synths, instrument, all);
   if (!synths) return null;
 
   return { mix, masterMix, fxRack, synths };
@@ -1279,7 +1311,7 @@ export function readLabState(parsed: unknown): SerializedLabState | null {
       parsed,
       cleanFx,
       content.melody.instrument,
-      song.tracks ?? [],
+      tracksOf(song),
     );
     if (!mixState) return null;
     const drumKit = parsed.drumKit ?? DEFAULT_KIT;
@@ -1468,11 +1500,15 @@ export const bendScopeOf = ({ song, bend }: Pick<SerializedLabState, 'song' | 'b
     : ('section' as const);
 };
 
-/** The channel on screen, or the chords once its track is gone. */
-export const keepChannel = (s: LabState, song: Song): Partial<LabState> =>
-  channelKind(song, s.activeChannel)
-    ? {}
-    : { activeChannel: 'chords', channelSubView: 'main' };
+/** The channel on screen, or a similar track once its own is gone. */
+export const keepChannel = (s: LabState, song: Song): Partial<LabState> => {
+  if (channelKind(song, s.activeChannel)) return {};
+  const kind = findTrack(s.song, s.activeChannel)?.kind;
+  const next = (kind && mainTrack(song, kind)) ?? tracksOf(song)[0];
+  return next
+    ? { activeChannel: next.id, channelSubView: 'main' }
+    : { activeChannel: 'master', channelSubView: 'feel' };
+};
 
 /** Editor state that has to follow a replaced project. */
 export const focusReset = (
@@ -1569,6 +1605,7 @@ export const useLabStore = create<LabState>((set, get) => ({
   sampleNames: {},
   playhead: { drum: -1, melody: -1 },
   activeChannel: 'chords',
+  lastTrack: 'chords',
   channelSubView: 'main',
   lastViews: {},
   keyboardPlayEnabled: false,
@@ -1584,7 +1621,8 @@ export const useLabStore = create<LabState>((set, get) => ({
       const nextMelody = { ...s.melody, ...patch };
       const nextSynths =
         patch.instrument !== undefined &&
-        patch.instrument !== s.melody.instrument
+        patch.instrument !== s.melody.instrument &&
+        s.synths.melody
           ? {
               ...s.synths,
               melody: getSynthPreset('melody', patch.instrument),
@@ -1664,6 +1702,9 @@ export const useLabStore = create<LabState>((set, get) => ({
         return s;
       return {
         activeChannel,
+        ...(kind === 'master' || kind === 'mix'
+          ? {}
+          : { lastTrack: activeChannel }),
         channelSubView,
         lastViews: { ...s.lastViews, [activeChannel]: channelSubView },
       };
@@ -1806,10 +1847,7 @@ export const useLabStore = create<LabState>((set, get) => ({
     }),
   loadSynthPreset: (track, presetId) =>
     set((s) => {
-      const { track: kind } = s.synths[track];
-      const nextPatch =
-        readUserPatches(kind).find((p) => p.id === presetId) ??
-        getSynthPreset(kind, presetId);
+      const nextPatch = findSound(presetId, s.synths[track].track);
       const nextMelody =
         track === 'melody' && isMelodyInstrumentId(nextPatch.id)
           ? { ...s.melody, instrument: nextPatch.id }
@@ -1829,8 +1867,7 @@ export const useLabStore = create<LabState>((set, get) => ({
         synths: {
           ...s.synths,
           [track]:
-            readUserPatches(kind).find((p) => p.id === currentId) ??
-            getSynthPreset(kind, currentId),
+            findSound(currentId, kind),
         },
       };
     }),

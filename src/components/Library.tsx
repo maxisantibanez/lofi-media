@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { PRESET_GROUPS } from '../data/modernPresets';
-import { SYNTH_PRESETS_BY_TRACK } from '../data/synthPresets';
+import { ALL_SYNTH_PRESETS } from '../data/synthPresets';
 import { audioEngine } from '../engine/audioEngine';
 import { readUserPatches, saveUserPatch } from '../store/patchLibrary';
 import {
@@ -25,7 +25,8 @@ export function InstrumentSelect({
   const patch = useLabStore((s) => s.synths[track]);
   const { track: kind } = patch;
   const users = useMemo(() => readUserPatches(kind), [kind, patch.id]);
-  const factory = SYNTH_PRESETS_BY_TRACK[kind];
+  // Any sound can play any track, whatever it is written with.
+  const factory = ALL_SYNTH_PRESETS;
   return (
     <select
       aria-label={label}

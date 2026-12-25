@@ -383,9 +383,8 @@ button.shelf-add:hover {
   text-transform: none;
 }
 .track-head input {
-  grid-column: 1 / -1;
+  grid-column: 2 / -1;
   height: 12px;
-  margin-left: 13px;
   min-width: 0;
   accent-color: var(--tone);
 }
@@ -988,8 +987,8 @@ button.shelf-add:hover {
     grid-area: 1 / 1 / 2 / 3;
     padding-right: 22px;
   }
-  .track-name small,
-  .track-head input {
+  .track-head input,
+  .track-instrument {
     display: none;
   }
   .track-ms.mute {
@@ -1281,5 +1280,14 @@ button.shelf-add:hover {
   .dock .bend,
   .dock .mix-console {
     height: auto;
+  }
+}
+.track-instrument {
+  grid-area: 2 / 1;
+  padding-left: 13px;
+}
+@media (max-width: 1400px) {
+  .console > header h1 span {
+    display: none;
   }
 }

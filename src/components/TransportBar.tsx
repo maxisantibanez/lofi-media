@@ -2,15 +2,18 @@ import React, { useEffect, useRef, useState } from 'react';
 import { PRESETS } from '../data/presets';
 import { Library } from './Library';
 import { audioEngine } from '../engine/audioEngine';
+import { findPattern, openPatternId } from '../engine/song';
 import { downloadSongMidi } from '../engine/midiExporter';
 import { redo, undo, useHistory } from '../store/history';
 import {
   MAX_BPM,
   MIN_BPM,
   buildShareLink,
+  patternTrack,
   useLabStore,
   type ShareLink,
 } from '../store/useLabStore';
+import { newProject } from '../store/songActions';
 import { downloadProject } from '../store/projects';
 
 const KEY_OPTIONS = [
@@ -70,11 +73,13 @@ function Position() {
   useEffect(() => {
     let frame = 0;
     const draw = () => {
-      const { playMode } = useLabStore.getState();
+      const state = useLabStore.getState();
+      const { playMode } = state;
+      const track = patternTrack(state);
       const beat =
         playMode === 'song'
           ? audioEngine.getSongBeat()
-          : (audioEngine.getRollBeat('chords') ?? 0);
+          : (track && audioEngine.getRollBeat(track.kind)) || 0;
       const value = `${Math.floor(beat / 4) + 1}.${(Math.floor(beat) % 4) + 1}.${(Math.floor(beat * 4) % 4) + 1}`;
       if (text.current && text.current.textContent !== value)
         text.current.textContent = value;
@@ -96,6 +101,10 @@ export const TransportBar: React.FC = () => {
   const activePresetId = useLabStore((s) => s.activePresetId);
   const isPlaying = useLabStore((s) => s.isPlaying);
   const playMode = useLabStore((s) => s.playMode);
+  const patternName = useLabStore((s) => {
+    const track = patternTrack(s);
+    return track && findPattern(s.song, openPatternId(s.song, track)).name;
+  });
   const loop = useLabStore((s) => s.loop);
   const metronome = useLabStore((s) => s.metronome);
   const countIn = useLabStore((s) => s.countIn);
@@ -137,9 +146,9 @@ export const TransportBar: React.FC = () => {
       useLabStore.getState(),
       playMode,
       `${baseName}-${bpm}bpm.mid`,
-      { audibleOnly },
+      { audibleOnly, only: patternTrack(useLabStore.getState())?.id },
     );
-    notify(playMode === 'song' ? 'Song exported as MIDI' : 'Section exported as MIDI');
+    notify(playMode === 'song' ? 'Song exported as MIDI' : 'Pattern exported as MIDI');
   };
 
   const handleShare = async () => {
@@ -291,7 +300,7 @@ export const TransportBar: React.FC = () => {
             title={
               mode === 'song'
                 ? 'Play the whole arrangement'
-                : 'Repeat the open patterns while you work on them'
+                : `Loop only the pattern of the selected track${patternName ? `: ${patternName}` : ''}`
             }
           >
             {mode === 'song' ? 'Song' : 'Pattern'}
@@ -376,6 +385,17 @@ export const TransportBar: React.FC = () => {
           </svg>
         </button>
       </div>
+      <button
+        type="button"
+        className="key"
+        title="Start an empty project. Ctrl+Z brings this one back."
+        onClick={() => {
+          audioEngine.stop();
+          newProject();
+        }}
+      >
+        New
+      </button>
       <Library />
       <button
         className="key export"

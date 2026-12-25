@@ -1,0 +1,222 @@
+dialog.instruments {
+  width: min(860px, 96vw);
+  height: min(620px, 92dvh);
+  margin: auto;
+  padding: 14px;
+  color: var(--paper);
+  box-shadow: 0 24px 70px #000d;
+}
+dialog.instruments[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.instruments::backdrop {
+  background: #030508b8;
+}
+.instruments header {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 10px;
+}
+.instruments h2 {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.instruments input {
+  width: 210px;
+  min-width: 0;
+  height: 34px;
+  padding: 0 11px;
+  color: var(--paper);
+  font: 500 13px Space;
+}
+.instruments input::placeholder {
+  color: #a2a8ae;
+}
+.instruments .key {
+  height: 34px;
+  padding: 0 12px;
+}
+.picker-role {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+}
+.picker-role small {
+  margin: 0 0 0 5px;
+  color: #a2a8ae;
+  font: 500 12px Space;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.picker-role .key[aria-pressed='true'] {
+  color: var(--led);
+  background: var(--selected);
+  border-color: var(--selected-edge);
+}
+.picker-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 158px minmax(0, 1fr);
+  gap: 12px;
+}
+.instruments nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.instruments nav button {
+  padding: 9px 11px;
+  border-radius: 5px;
+  text-align: left;
+  color: var(--ink);
+  font: 600 13px Space;
+}
+.instruments nav button:hover {
+  background: #2c3036;
+}
+.instruments nav button[aria-pressed='true'] {
+  color: var(--led);
+  background: var(--selected);
+}
+.instruments ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(196px, 1fr));
+  align-content: start;
+  gap: 7px;
+  margin: 0;
+  padding: 0 4px 0 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  list-style: none;
+}
+.instruments li {
+  --tone: #b9a3f5;
+  display: flex;
+  min-height: 56px;
+  border-radius: 7px;
+  background: color-mix(in oklab, var(--tone) 13%, #1d2024);
+  overflow: hidden;
+}
+.instruments li:hover {
+  background: color-mix(in oklab, var(--tone) 24%, #1d2024);
+}
+.instruments li[data-group='Guitars'] { --tone: #ffb070; }
+.instruments li[data-group='Keys'] { --tone: #5fe0b4; }
+.instruments li[data-group='Pads and voices'] { --tone: #84b8ff; }
+.instruments li[data-group='Synth bass'] { --tone: #ff8f8a; }
+.instruments li[data-group='Drum machines'] { --tone: #6fcfe0; }
+.picker-add {
+  flex: 1;
+  min-width: 0;
+  padding: 0 4px 0 13px;
+  text-align: left;
+  color: var(--paper);
+  font: 600 13.5px Space;
+}
+.picker-add small {
+  display: block;
+  margin-top: 2px;
+  color: var(--tone);
+  font: 500 11px Space;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.picker-add:disabled {
+  opacity: 0.5;
+}
+.picker-listen {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  color: var(--ink);
+}
+.picker-listen:hover {
+  color: var(--tone);
+}
+.instruments li.picker-none {
+  grid-column: 1 / -1;
+  align-items: center;
+  padding: 0 14px;
+  background: none;
+  color: var(--ink);
+}
+@media (max-width: 680px) {
+  .picker-body {
+    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  }
+  .instruments nav {
+    flex-direction: row;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .instruments nav button {
+    flex-shrink: 0;
+  }
+  .instruments input {
+    width: 110px;
+  }
+}
+
+.track-instrument {
+  overflow: hidden;
+  padding: 1px 0;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #a2a8ae;
+  font: 500 10.5px Jet;
+}
+.track-instrument:hover {
+  color: var(--tone);
+}
+.browser-empty {
+  padding: 22px 12px;
+  color: var(--ink);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.browser-empty .key {
+  width: 100%;
+  height: 36px;
+  margin-top: 12px;
+}
+.tl-empty {
+  position: absolute;
+  top: 58px;
+  left: calc(var(--heads) + 24px);
+  z-index: 2;
+  color: var(--ink);
+  font-size: 13px;
+}
+.view-pattern .view-listen {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  align-self: center;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 5px;
+  background: #2c3138;
+  color: var(--led);
+  font: 600 12px Space;
+}
+.view-pattern .view-listen[aria-pressed='true'] {
+  background: var(--led);
+  color: #07231b;
+}
+.track-head .track-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dock-panel .view-pattern {
+  align-items: center;
+}

@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { Browser } from './components/Browser';
 import { Dock } from './components/Dock';
+import { InstrumentPicker } from './components/InstrumentPicker';
 import { KeyboardPlayController } from './components/KeyboardPlayController';
 import { Oscilloscope } from './components/Oscilloscope';
 import { useLayout } from './components/layout';
@@ -128,6 +129,7 @@ export function App() {
         <Timeline />
       </div>
       <Dock />
+      <InstrumentPicker />
     </main>
   );
 }

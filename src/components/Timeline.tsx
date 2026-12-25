@@ -12,7 +12,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { audioEngine } from '../engine/audioEngine';
 import type { ScheduledNote } from '../engine/roll';
 import {
-  MAX_ADDED_TRACKS,
+  MAX_TRACKS,
   clipEnd,
   clipTrack,
   compileTimeline,
@@ -21,11 +21,10 @@ import {
   patternBeats,
   patternContent,
   songBeats,
+  onTrack,
   tracksOf,
-  type TrackInfo,
 } from '../engine/song';
 import {
-  addTrack,
   buildSong,
   clipsInPart,
   commitClips,
@@ -34,7 +33,6 @@ import {
   duplicateTrack,
   makeUnique,
   newClip,
-  onTrack,
   pasteClips,
   removeTrack,
   renamePattern,
@@ -46,7 +44,7 @@ import {
   toggleClipMute,
 } from '../store/songActions';
 import { useLabStore } from '../store/useLabStore';
-import { channels, type Clip, type Track } from '../types/music';
+import { channels, type Clip, type TrackInfo } from '../types/music';
 import {
   AutomationHeader,
   AutomationLane,
@@ -54,13 +52,13 @@ import {
   useLane,
 } from './AutomationLane';
 import { dragged, showEditor, useLayout } from './layout';
+import { pickInstrument, TrackInstrument } from './InstrumentPicker';
 import { Menu, NameField, type MenuItem, type MenuState } from './Menu';
-import { emptyPattern } from './patternIdeas';
 import { LoopKeys, Ruler } from './TimelineRuler';
 import './timeline.css';
 
 /** Track headers: narrower on a phone, where the lanes need the room. */
-const HEADS = window.innerWidth < 680 ? 118 : 168;
+const HEADS = window.innerWidth < 680 ? 118 : 208;
 const MIN_ZOOM = 1.5;
 const MAX_ZOOM = 96;
 const EDGE = 8;
@@ -70,12 +68,6 @@ const TOUCH_EDGE = 20;
 const SLOP = 10;
 const LONG_PRESS_MS = 450;
 const DOUBLE_TAP_MS = 350;
-const KINDS: readonly { kind: Track; label: string }[] = [
-  { kind: 'chords', label: 'Chords: keys, pads, guitar' },
-  { kind: 'melody', label: 'Melody: leads, bells, guitar' },
-  { kind: 'bass', label: 'Bass' },
-  { kind: 'drums', label: 'Drums' },
-];
 const SNAPS = [
   [4, 'Bar'],
   [2, '1/2'],
@@ -519,7 +511,7 @@ export function Timeline() {
       return clientY >= box.top && clientY < box.bottom;
     });
     const to = all.find((t) => t.id === (under as HTMLElement)?.dataset.lane);
-    return to?.kind === kindOf(clips[0]) ? to.id : null;
+    return to?.kind === kindOf(clips[0]) ? to : null;
   };
 
   const track = (e: PointerEvent<HTMLElement>) => {
@@ -699,7 +691,7 @@ export function Timeline() {
     });
   };
   const openTrackMenu = (x: number, y: number, track: TrackInfo) => {
-    const full = (song.tracks?.length ?? 0) >= MAX_ADDED_TRACKS;
+    const full = all.length >= MAX_TRACKS;
     const show = (view: 'main' | 'synth' | 'fx') => {
       state.setChannel(track.id, view);
       showEditor();
@@ -709,8 +701,9 @@ export function Timeline() {
       y,
       label: track.name,
       items: [
+        { label: 'Change the instrument', run: () => pickInstrument(track.id) },
         {
-          label: track.kind === 'drums' ? 'Change the kit' : 'Change the sound',
+          label: track.kind === 'drums' ? 'Edit the drums' : 'Edit the sound',
           run: () => show(track.kind === 'drums' ? 'main' : 'synth'),
         },
         { label: 'Effects', run: () => show('fx') },
@@ -720,34 +713,12 @@ export function Timeline() {
           disabled: full,
           run: () => void duplicateTrack(track.id),
         },
-        ...(track.added
-          ? [
-              { label: 'Rename', run: () => setNaming(track.id) },
-              null,
-              {
-                label: 'Delete track',
-                run: () => removeTrack(track.id),
-              },
-            ]
-          : []),
+        { label: 'Rename', run: () => setNaming(track.id) },
+        null,
+        { label: 'Delete track', run: () => removeTrack(track.id) },
       ],
     });
   };
-  const openAddMenu = (x: number, y: number) =>
-    setMenu({
-      x,
-      y,
-      label: 'Add a track',
-      items: KINDS.map(({ kind, label }) => ({
-        label,
-        // New chords start on the open progression, to layer it with another sound.
-        run: () => {
-          addTrack(kind, kind === 'chords' ? undefined : emptyPattern(kind));
-          showEditor();
-        },
-      })),
-    });
-
   const setMarkerName = (beat: number, name: string | null) => {
     setMarker(null);
     if (!name) return;
@@ -935,7 +906,7 @@ export function Timeline() {
             {
               width: HEADS + total * ppb,
               '--heads': `${HEADS}px`,
-              '--lanes': all.length,
+              '--lanes': Math.max(1, all.length),
               '--beat': `${ppb}px`,
               '--bar': `${ppb * 4}px`,
               // Beat lines closer than this are only noise.
@@ -1044,12 +1015,9 @@ export function Timeline() {
                       type="button"
                       className="track-name"
                       onClick={() => state.setChannel(id)}
-                      onDoubleClick={() => (t.added ? setNaming(id) : showEditor())}
+                      onDoubleClick={() => setNaming(id)}
                     >
                       {name}
-                      <small title="The pattern a click on the lane adds">
-                        {brush(t).name}
-                      </small>
                     </button>
                   )}
                   <button
@@ -1095,6 +1063,7 @@ export function Timeline() {
                     value={mix[id].volume}
                     onChange={(e) => state.setMix(id, { volume: e.target.valueAsNumber })}
                   />
+                  <TrackInstrument track={id} />
                 </div>
               );
             })}
@@ -1102,14 +1071,11 @@ export function Timeline() {
               type="button"
               className="track-add"
               aria-haspopup="menu"
-              disabled={(song.tracks?.length ?? 0) >= MAX_ADDED_TRACKS}
-              title="Add a track with its own sound, effects and volume"
-              onClick={(e) => {
-                const box = e.currentTarget.getBoundingClientRect();
-                openAddMenu(box.left + 8, box.bottom);
-              }}
+              disabled={all.length >= MAX_TRACKS}
+              title="Load a synth, a guitar, a bass or a drum machine on its own track"
+              onClick={() => pickInstrument()}
             >
-              + Add track
+              + Add instrument
             </button>
           </div>
           <div
@@ -1196,6 +1162,11 @@ export function Timeline() {
               <AutomationHeader lane={lane} />
               <AutomationLane lane={lane} total={total} beatAt={beatAt} />
             </>
+          )}
+          {!all.length && (
+            <p className="tl-empty">
+              This project is empty. Add an instrument, then click its lane to place a clip.
+            </p>
           )}
           <div className="tl-song-end" style={{ left: HEADS + end * ppb }} />
           <div className="tl-head" ref={head} />

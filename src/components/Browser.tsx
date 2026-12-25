@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { findPattern, patternBeats, patternContent } from '../engine/song';
+import { useShallow } from 'zustand/react/shallow';
+import { mainTrack, findPattern, patternBeats, patternContent } from '../engine/song';
 import {
   addPattern,
   deletePattern,
@@ -12,6 +13,7 @@ import { channelKind, trackFor, useLabStore } from '../store/useLabStore';
 import { tracks, type LiveContent, type Track } from '../types/music';
 import { addEmptyPattern, ideasFor } from './patternIdeas';
 import { dragged, showEditor } from './layout';
+import { pickInstrument } from './InstrumentPicker';
 import { Menu, NameField, type MenuState } from './Menu';
 
 const stamp = (e: React.DragEvent, item: NonNullable<typeof dragged.item>) => {
@@ -24,6 +26,13 @@ const drop = () => {
 };
 const bars = (beats: number) =>
   beats % 4 ? `${beats} beats` : `${beats / 4} bar${beats === 4 ? '' : 's'}`;
+
+const SHELVES: Record<Track, string> = {
+  chords: 'Chords',
+  bass: 'Bass',
+  melody: 'Notes',
+  drums: 'Drums',
+};
 
 const Plus = () => (
   <svg viewBox="0 0 12 12" width="11" aria-hidden="true">
@@ -55,7 +64,7 @@ function Patterns({ track }: { track: Track }) {
   return (
     <section className="shelf" data-track={track} aria-label={`${track} patterns`}>
       <header>
-        <h3>{track}</h3>
+        <h3>{SHELVES[track]}</h3>
         <button
           type="button"
           aria-label={`New ${track} pattern`}
@@ -160,7 +169,7 @@ function Ideas({ track }: { track: Track }) {
   return (
     <section className="shelf" data-track={track} aria-label={`${track} ideas`}>
       <header>
-        <h3>{track}</h3>
+        <h3>{SHELVES[track]}</h3>
       </header>
       {ideasFor(track, key).map((idea) => {
         const make = () => {
@@ -218,6 +227,9 @@ function Ideas({ track }: { track: Track }) {
 
 export function Browser() {
   const [tab, setTab] = useState<'patterns' | 'ideas'>('patterns');
+  const kinds = useLabStore(
+    useShallow((s) => tracks.filter((kind) => mainTrack(s.song, kind))),
+  );
   return (
     <aside className="browser" aria-label="Patterns">
       <div className="browser-tabs" role="group" aria-label="Browser">
@@ -237,7 +249,15 @@ export function Browser() {
         </button>
       </div>
       <div className="browser-list">
-        {tracks.map((track) =>
+        {!kinds.length && (
+          <div className="browser-empty">
+            The patterns you write appear here, by instrument.
+            <button type="button" className="key" onClick={() => pickInstrument()}>
+              Add instrument
+            </button>
+          </div>
+        )}
+        {kinds.map((track) =>
           tab === 'patterns' ? (
             <Patterns key={track} track={track} />
           ) : (

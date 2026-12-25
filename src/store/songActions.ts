@@ -1,7 +1,7 @@
 import { arrangeSong } from '../engine/arranger';
 import { cloneSynthPatch } from '../data/synthPresets';
 import {
-  MAX_ADDED_TRACKS,
+  MAX_TRACKS,
   MAX_CLIPS,
   MAX_PATTERNS,
   MAX_SONG_BEATS,
@@ -10,6 +10,8 @@ import {
   findPattern,
   findTrack,
   liveContent,
+  mainTrack,
+  onTrack,
   openPatternId,
   patternContent,
   patternBeats,
@@ -26,14 +28,15 @@ import {
   type Pattern,
   type Song,
   type Track,
+  type TrackInfo,
 } from '../types/music';
 import { withoutHistory } from './history';
 import {
-  channelKind,
   defaultMix,
   dropStaleLanes,
   freshFxId,
-  newTrackSound,
+  findSound,
+  keepChannel,
   trackFor,
   useLabStore,
   type LabState,
@@ -316,10 +319,6 @@ export function commitClips(edited: readonly Clip[], select = true) {
   });
 }
 
-/** The track field of a clip: nothing on a built-in track. */
-export const onTrack = (trackId: string) =>
-  tracks.includes(trackId as Track) ? {} : { track: trackId };
-
 export const newClip = (
   patternId: string,
   start: number,
@@ -330,7 +329,7 @@ export const newClip = (
   return {
     id: freshId('clip'),
     patternId,
-    ...onTrack(trackId),
+    ...onTrack({ id: trackId, kind: findPattern(s.song, patternId).track }),
     start,
     length: length ?? patternBeats(s, findPattern(s.song, patternId)),
   };
@@ -350,6 +349,7 @@ export function freePlace(track: string, from: number, length: number) {
 /** Adds a pattern to the song next to the playhead, wherever it fits. */
 export function placePattern(patternId: string) {
   const { song, cursorBeat } = getState();
+  if (!mainTrack(song, findPattern(song, patternId).track)) return;
   const clip = newClip(patternId, 0);
   const start = freePlace(
     clipTrack(song, clip),
@@ -374,7 +374,7 @@ export function pasteClips(clips: readonly Clip[], at: number) {
   const { song } = getState();
   const alive = clips.filter((c) =>
     song.patterns.some((p) => p.id === c.patternId) &&
-    (!c.track || findTrack(song, c.track)),
+    !!findTrack(song, clipTrack(song, c)),
   );
   const first = Math.min(...alive.map((c) => c.start));
   commitClips(
@@ -466,56 +466,98 @@ export function setLane(key: string, points: readonly AutomationPoint[]) {
 
 // ------------------------------------------------------------------ tracks
 
-function trackName(song: Song, kind: Track) {
-  const names = tracksOf(song).map((t) => t.name);
-  const base = kind[0].toUpperCase() + kind.slice(1);
+function freeName(taken: readonly TrackInfo[], name: string) {
+  const names = taken.map((t) => t.name);
+  if (!names.includes(name)) return name.slice(0, 24);
+  const base = name.replace(/ \d+$/, '').slice(0, 21);
   let n = 2;
   while (names.includes(`${base} ${n}`)) n++;
   return `${base} ${n}`;
 }
 
-/** Adds a track with a sound of its own and, when given, a new pattern to work on. */
-export function addTrack(kind: Track, pattern?: NewPattern): string | null {
+export interface NewTrack {
+  readonly kind: Track;
+  readonly name: string;
+  /** Id of a sound, or of a kit on a drum track. */
+  readonly sound: string;
+  /** What it starts to work on; without it, the open pattern of its kind. */
+  readonly pattern?: NewPattern;
+}
+
+/** Loads an instrument on a track of its own. */
+export function addTrack({ kind, name, sound, pattern }: NewTrack): string | null {
   const s = getState();
+  const all = tracksOf(s.song);
   if (
-    (s.song.tracks?.length ?? 0) >= MAX_ADDED_TRACKS ||
+    all.length >= MAX_TRACKS ||
     (pattern && s.song.patterns.length >= MAX_PATTERNS)
   )
     return null;
   const id = freshId(kind);
+  const track: TrackInfo = {
+    id,
+    kind,
+    name: freeName(all, name),
+    ...(kind === 'drums' ? { kit: sound } : {}),
+  };
   const added: LabState = {
     ...s,
     mix: { ...s.mix, [id]: { ...defaultMix[kind], volume: 0.7 } },
     fxRack: { ...s.fxRack, [id]: [] },
     synths:
-      kind === 'drums' ? s.synths : { ...s.synths, [id]: newTrackSound(kind) },
-    song: {
-      ...s.song,
-      tracks: [
-        ...(s.song.tracks ?? []),
-        {
-          id,
-          kind,
-          name: trackName(s.song, kind),
-          ...(kind === 'drums' ? { kit: s.drumKit } : {}),
-        },
-      ],
-    },
+      kind === 'drums' ? s.synths : { ...s.synths, [id]: findSound(sound, kind) },
+    song: { ...s.song, tracks: [...all, track] },
   };
-  setState(
-    pattern
-      ? insertPattern(added, kind, pattern, id).next
-      : { ...added, song: noteOpen(added.song, id, s.song.active[kind]) },
-  );
+  const old = s.song.active[kind];
+  if (pattern) {
+    const { next } = insertPattern(added, kind, pattern, id);
+    // A blank project keeps a pattern of each kind, which only waits for this one.
+    const idle =
+      !mainTrack(s.song, kind) && !s.song.clips.some((c) => c.patternId === old);
+    setState(
+      idle
+        ? {
+            ...next,
+            song: {
+              ...next.song,
+              patterns: next.song.patterns.filter((p) => p.id !== old),
+            },
+          }
+        : next,
+    );
+  } else setState({ ...added, song: noteOpen(added.song, id, old) });
   getState().setActiveChannel(id, 'main');
   return id;
+}
+
+/** Swaps the instrument of a track and leaves its clips, effects and volume. */
+export function changeInstrument(id: string, name: string, sound: string) {
+  setState((s) => {
+    const all = tracksOf(s.song);
+    const track = findTrack(s.song, id);
+    if (!track) return s;
+    const others = all.filter((t) => t !== track);
+    const next: TrackInfo = {
+      ...track,
+      name: freeName(others, name),
+      ...(track.kind === 'drums' && id !== 'drums' ? { kit: sound } : {}),
+    };
+    return {
+      song: { ...s.song, tracks: all.map((t) => (t === track ? next : t)) },
+      ...(track.kind !== 'drums'
+        ? { synths: { ...s.synths, [id]: findSound(sound, track.kind) } }
+        : id === 'drums'
+          ? { drumKit: sound }
+          : {}),
+    };
+  });
 }
 
 /** A second track with the same sound, effects and clips, to layer or to vary. */
 export function duplicateTrack(from: string): string | null {
   const s = getState();
   const source = findTrack(s.song, from);
-  if (!source || (s.song.tracks?.length ?? 0) >= MAX_ADDED_TRACKS) return null;
+  if (!source || tracksOf(s.song).length >= MAX_TRACKS) return null;
   const { kind } = source;
   const copies = s.song.clips.filter((c) => clipTrack(s.song, c) === from);
   if (s.song.clips.length + copies.length > MAX_CLIPS) return null;
@@ -523,11 +565,11 @@ export function duplicateTrack(from: string): string | null {
   const song: Song = {
     ...s.song,
     tracks: [
-      ...(s.song.tracks ?? []),
+      ...tracksOf(s.song),
       {
         id,
         kind,
-        name: trackName(s.song, kind),
+        name: freeName(tracksOf(s.song), source.name),
         ...(kind === 'drums' ? { kit: source.kit ?? s.drumKit } : {}),
       },
     ],
@@ -553,7 +595,7 @@ export function duplicateTrack(from: string): string | null {
 
 export const renameTrack = (id: string, name: string) =>
   updateSong((song) => ({
-    tracks: song.tracks?.map((t) =>
+    tracks: tracksOf(song).map((t) =>
       t.id === id ? { ...t, name: name.trim().slice(0, 24) || t.name } : t,
     ),
   }));
@@ -561,18 +603,16 @@ export const renameTrack = (id: string, name: string) =>
 const without = <T,>(items: Readonly<Record<string, T>>, id: string) =>
   Object.fromEntries(Object.entries(items).filter(([key]) => key !== id));
 
-/** Removes an added track with its clips. Its patterns stay, as other tracks can play them. */
+/** Removes a track with its clips. Its patterns stay, as other tracks can play them. */
 export function removeTrack(id: string) {
   setState((s) => {
-    const track = findTrack(s.song, id);
-    if (!track?.added) return s;
+    if (!findTrack(s.song, id)) return s;
     const fxRack = without(s.fxRack, id);
-    const { tracks: added = [], opens = {}, ...song } = s.song;
-    const left = added.filter((t) => t.id !== id);
     const next: Song = {
-      ...song,
-      ...(left.length ? { tracks: left, opens: without(opens, id) } : {}),
-      clips: song.clips.filter((c) => c.track !== id),
+      ...s.song,
+      tracks: tracksOf(s.song).filter((t) => t.id !== id),
+      ...(s.song.opens ? { opens: without(s.song.opens, id) } : {}),
+      clips: s.song.clips.filter((c) => clipTrack(s.song, c) !== id),
     };
     return {
       song: dropStaleLanes(next, fxRack),
@@ -580,36 +620,71 @@ export function removeTrack(id: string) {
       synths: without(s.synths, id),
       fxRack,
       selectedClipIds: [],
-      ...(s.activeChannel === id
-        ? { activeChannel: track.kind, channelSubView: 'main' as const }
-        : {}),
+      ...keepChannel(s, next),
     };
   });
 }
 
-/** Replaces the arrangement of the built-in tracks with a song around their open patterns. */
+/** An empty project: only the tempo, the key and the master stay. */
+export function newProject() {
+  setState((s) => {
+    const active = Object.fromEntries(
+      tracks.map((kind) => [kind, `${kind}-first`]),
+    ) as Song['active'];
+    const song: Song = {
+      tracks: [],
+      active,
+      patterns: tracks.map((kind) => ({
+        id: active[kind],
+        track: kind,
+        name: `First ${kind}`,
+      })),
+      clips: [],
+      markers: [],
+      automation: {},
+    };
+    return {
+      song,
+      mix: {},
+      synths: {},
+      fxRack: { master: s.fxRack.master },
+      customChordNotes: null,
+      bassNotes: null,
+      melody: { ...s.melody, notes: undefined, phrases: {}, lockedSlots: [] },
+      activePresetId: null,
+      selectedClipIds: [],
+      cursorBeat: 0,
+      loop: { ...s.loop, start: 0, end: 0 },
+      ...keepChannel(s, song),
+    };
+  });
+}
+
+/**
+ * Writes a full song around the open patterns, on the first track of each kind.
+ * The other tracks keep their clips, and with them the patterns they play.
+ */
 export function buildSong() {
   setState((s) => {
+    const all = tracksOf(s.song);
+    const main = (kind: Track) => mainTrack(s.song, kind);
+    const isMain = (t: TrackInfo) => main(t.kind) === t;
     const base = Object.assign(
       {},
-      ...tracksOf(s.song)
-        .filter((t) => !t.added)
-        .map((t) =>
-          trackContent(
-            patternContent(s, findPattern(s.song, openPatternId(s.song, t))),
-            t.kind,
-          ),
-        ),
+      ...tracks.map((kind) => {
+        const track = main(kind);
+        const id = track ? openPatternId(s.song, track) : s.song.active[kind];
+        return trackContent(patternContent(s, findPattern(s.song, id)), kind);
+      }),
     ) as LiveContent;
     const { live, song } = arrangeSong(liveContent(base));
-    const { tracks: added } = s.song;
-    const kept = s.song.clips.filter((c) => c.track);
-    // Added tracks keep their clips, and with them the patterns they play.
+    const others = all.filter((t) => !isMain(t));
+    const kept = s.song.clips.filter((c) =>
+      others.some((t) => t.id === clipTrack(s.song, c)),
+    );
     const needed = new Set([
       ...kept.map((c) => c.patternId),
-      ...(added ?? []).map((t) =>
-        openPatternId(s.song, { ...t, added: true }),
-      ),
+      ...others.map((t) => openPatternId(s.song, t)),
     ]);
     const renamed = new Map(
       [...needed].map((id) => [
@@ -627,41 +702,49 @@ export function buildSong() {
         content: pattern.content ?? trackContent(s, pattern.track),
       };
     });
+    const built = song.clips.flatMap((c) => {
+      const track = main(findPattern(song, c.patternId).track);
+      return track ? [{ ...c, ...onTrack(track) }] : [];
+    });
+    const used = new Set([
+      ...built.map((c) => c.patternId),
+      ...Object.values(song.active),
+    ]);
+    const selected = findTrack(s.song, s.activeChannel);
     return {
       ...live,
       song: {
         ...song,
         automation: s.song.automation,
-        ...(added
+        ...(s.song.tracks ? { tracks: s.song.tracks } : {}),
+        ...(others.length
           ? {
-              tracks: added,
-              opens: {
-                ...song.active,
-                ...Object.fromEntries(
-                  added.map((t) => [
-                    t.id,
-                    renamed.get(openPatternId(s.song, { ...t, added: true }))!,
-                  ]),
-                ),
-              },
-              patterns: [...song.patterns, ...extra],
-              clips: [
-                ...song.clips,
-                ...kept.map((c) => ({
-                  ...c,
-                  id: freshId('clip'),
-                  patternId: renamed.get(c.patternId)!,
-                })),
-              ].sort((a, b) => a.start - b.start),
+              opens: Object.fromEntries(
+                all.map((t) => [
+                  t.id,
+                  isMain(t)
+                    ? song.active[t.kind]
+                    : renamed.get(openPatternId(s.song, t))!,
+                ]),
+              ),
             }
           : {}),
+        patterns: [...song.patterns.filter((p) => used.has(p.id)), ...extra],
+        clips: [
+          ...built,
+          ...kept.map((c) => ({
+            ...c,
+            id: freshId('clip'),
+            patternId: renamed.get(c.patternId)!,
+          })),
+        ].sort((a, b) => a.start - b.start),
       },
       selectedClipIds: [],
       cursorBeat: 0,
       loop: { ...s.loop, start: 0, end: 0 },
       playMode: 'song',
-      // The editors show the patterns of the built-in tracks now.
-      activeChannel: channelKind(s.song, s.activeChannel) ?? 'chords',
+      // The editors show the patterns the song was written around.
+      ...(selected ? { activeChannel: main(selected.kind)!.id } : {}),
     };
   });
 }

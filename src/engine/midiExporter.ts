@@ -1,10 +1,10 @@
 import { Midi } from '@tonejs/midi';
-import type { Bend, SerializedLabState } from '../types/music';
+import type { Bend, SerializedLabState, TrackInfo } from '../types/music';
 import { automationAt, fromNormal } from './automation';
 import { MAX_BEND_DEPTH, bendMode, bendTuning, noteBend } from './bend';
 import { drumHits, gm } from './drumEngine';
 import type { ScheduledNote } from './roll';
-import { compileTimeline, tracksOf, type TrackInfo } from './song';
+import { compileTimeline, tracksOf } from './song';
 
 function createMidi(bpm: number) {
   const safeBpm = Math.max(30, Math.min(240, bpm));
@@ -122,16 +122,18 @@ function markerText(name: string, fallback: string) {
 export interface MidiOptions {
   /** Leave out the tracks silenced by mute or solo in the mixer. */
   readonly audibleOnly?: boolean;
+  /** Track whose pattern is exported, instead of all of them. */
+  readonly only?: string;
 }
 
 /** Exports what the transport plays: the whole arrangement or the open patterns. */
 export function buildSongMidi(
   state: SerializedLabState,
   mode: 'section' | 'song',
-  { audibleOnly = false }: MidiOptions = {},
+  { audibleOnly = false, only }: MidiOptions = {},
 ): Midi {
   const { midi, safeBpm } = createMidi(state.bpm);
-  const { ticks, lanes } = compileTimeline(state, mode);
+  const { ticks, lanes } = compileTimeline(state, mode, only);
   const beat = 60 / safeBpm;
   const ppq = midi.header.ppq;
   const add = (name: string, channel: number) => {
@@ -163,11 +165,10 @@ export function buildSongMidi(
     end: 0,
   });
   for (const track of all) {
-    const { id, kind, added } = track;
-    if (!included(track)) continue;
-    // The built-in chords and bass are always there, even when they rest.
-    if (!plays.has(id) && (added || (id !== 'chords' && id !== 'bass'))) continue;
-    const name = added ? markerText(track.name, kind) : track.name;
+    const { id, kind } = track;
+    if (!included(track) || !plays.has(id)) continue;
+    const added = id !== kind;
+    const name = markerText(track.name, kind);
     if (kind === 'drums') kits.set(id, add(name, 9));
     else if (kind !== 'chords')
       singles.set(id, single(name, added ? free.pop()! : kind === 'bass' ? 1 : 2));

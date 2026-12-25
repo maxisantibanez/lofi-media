@@ -9,7 +9,7 @@ import {
 import { Note } from 'tonal';
 import { audioEngine } from '../engine/audioEngine';
 import { chordNotes, melodyNotes } from '../engine/roll';
-import { chordBeats, findPattern } from '../engine/song';
+import { chordBeats, findPattern, mainTrack } from '../engine/song';
 import { setPatternBeats } from '../store/songActions';
 import { useTrack } from './useTrack';
 import { resolveProgression } from '../engine/voiceLeading';
@@ -55,6 +55,7 @@ export function PianoRoll({
   const [ghost, setGhost] = useState(true);
   const [scaleSnap, setScale] = useState(false);
   const trackId = useTrack(track);
+  const hasChords = useLabStore((s) => !!mainTrack(s.song, 'chords'));
   const [pan, setPan] = useState(false);
   /** An empty spot under a finger, which gets a note unless the finger scrolls. */
   const tap = useRef<{ x: number; y: number } | null>(null);
@@ -96,13 +97,14 @@ export function PianoRoll({
   );
   const harmony = useMemo(() => {
     if (track === 'chords') return line.bass.filter((n) => n.startBeat < length);
+    if (!hasChords) return [];
     const out = [];
     for (let base = 0; base < length; base += cycle)
       for (const n of line.chords)
         if (base + n.startBeat < length)
           out.push({ ...n, id: `${base}:${n.id}`, startBeat: base + n.startBeat });
     return out;
-  }, [track, line, cycle, length]);
+  }, [track, line, cycle, length, hasChords]);
   const visible = draft
     ? [...notes.filter((n) => n.id !== draft.id), draft]
     : notes;

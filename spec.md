@@ -75,14 +75,15 @@ src/
 ### 4.5 Canción
 - Un proyecto tiene **patrones** por pista (acordes, bajo, melodía, batería) y **clips** que los colocan en el timeline. Varios clips pueden compartir patrón; "Make unique" los separa.
 - El patrón abierto de cada pista vive en la raíz del estado y no lleva `content` en `song.patterns`. Los demás guardan ahí el suyo.
-- Hay cuatro pistas fijas, cuyo id es su tipo, y hasta 12 añadidas en `song.tracks`. Cada una tiene su sonido, efectos, mezcla y automatización, guardados por id; las de batería, también su kit.
+- Cada pista carga **un instrumento** (sintetizador o batería) y se puede añadir, sustituir, renombrar o borrar, hasta 16. Tiene su sonido, efectos, mezcla y automatización, guardados por id. Sin `song.tracks` son las cuatro por defecto, cuyo id es su tipo.
+- El tipo de una pista (`chords`, `bass`, `melody`, `drums`) decide cómo se escribe, no qué suena: cualquier sonido puede tocar cualquiera de los tres primeros.
 - Los patrones son de un tipo, no de una pista: cualquier pista del mismo tipo puede tocarlos. `song.opens` recuerda en cuál trabaja cada una.
 - Con varias pistas de acordes, la superior guía al bajo y la melodía; las de abajo cubren sus huecos.
 - En táctil, un dedo desplaza y solo arrastra clips seleccionados. Tocar añade o selecciona, dos toques editan, mantener abre el menú y dos dedos hacen zoom.
 - Una pista toca un clip a la vez: el que se suelta recorta a los que cubre. Un clip más largo que su patrón lo repite; `offset` indica por dónde empieza.
 - El bajo y la melodía generados siguen a los acordes que suenan debajo. Dibujados a mano, tienen longitud propia.
 - La automatización y los marcadores van en beats de la canción.
-- Modos de reproducción: `section` repite los patrones abiertos; `song` recorre los clips, con bucle opcional de toda la canción o de un rango.
+- Modos de reproducción: `section` (Pattern) repite solo el patrón de la pista seleccionada, aunque otra esté en solo; `song` recorre los clips, con bucle opcional de toda la canción o de un rango.
 - Los proyectos y enlaces anteriores (secciones y bloques) se convierten a clips al abrirlos, en `arranger.ts`.
 - Todo está en 4/4, sobre una rejilla de semicorcheas.
 - La automatización y sus curvas solo actúan en modo `song`. Al parar, cada control vuelve a su valor.
@@ -99,7 +100,7 @@ src/
 - Siete kits de batería (`drumKits.ts`): Lo-Fi, Hip-Hop, House y Techno, más tres variantes con clap en la pista de caja. El kit es del proyecto entero; las muestras propias lo sustituyen solo en esa sesión.
 
 ### 4.8 Exportación MIDI (`midiExporter.ts`)
-- Archivo Formato 1 con el BPM y 4/4 en la cabecera. Exporta lo que reproduce el transporte: la canción o los patrones abiertos.
+- Archivo Formato 1 con el BPM y 4/4 en la cabecera. Exporta lo que reproduce el transporte: la canción o el patrón seleccionado.
 - Pistas `Chords` y `Bass` siempre; `Melody` y `Drums` (canal 10) si contienen notas. Las notas que necesitan curvas de bend distintas a la vez usan pistas y canales adicionales.
 - El bend se escribe con un rango de 12 semitonos (RPN 0). En modo canción hay un marcador por cada parte con nombre.
 - Por defecto incluye todas las pistas; opcionalmente, solo las audibles según mute y solo.

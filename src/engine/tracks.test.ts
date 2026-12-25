@@ -4,11 +4,13 @@ import { clearHistory, redo, undo } from '../store/history';
 import {
   addTrack,
   buildSong,
+  changeInstrument,
   commitClips,
   deleteClips,
   deletePattern,
   duplicateTrack,
   newClip,
+  newProject,
   placePattern,
   removeTrack,
   setLane,
@@ -16,12 +18,14 @@ import {
 import {
   deserializeLabState,
   extractSerializableState,
+  patternTrack,
   readLabState,
   serializeLabState,
   useLabStore,
 } from '../store/useLabStore';
 import { buildSongMidi } from './midiExporter';
-import { clipTrack, compileTimeline } from './song';
+import { makeProject, parseProject } from '../store/projects';
+import { clipTrack, compileTimeline, tracksOf } from './song';
 
 const state = () => useLabStore.getState();
 const clipsOn = (id: string) =>
@@ -33,10 +37,15 @@ const played = (id: string) =>
     .map((n) => [n.startBeat, n.midi]);
 const note = { id: 'n', midi: 77, startBeat: 0, durationBeats: 1, velocity: 0.8 };
 const addCounter = () =>
-  addTrack('melody', {
-    name: 'Counter',
-    content: { melody: { ...state().melody, notes: [note] } },
-    beats: 4,
+  addTrack({
+    kind: 'melody',
+    name: 'Tape Flute',
+    sound: 'tape-flute',
+    pattern: {
+      name: 'Counter',
+      content: { melody: { ...state().melody, notes: [note] } },
+      beats: 4,
+    },
   })!;
 
 beforeEach(() => {
@@ -59,14 +68,19 @@ describe('added tracks', () => {
     undo();
     expect(state().song.tracks).toBeUndefined();
     expect(state().mix[id]).toBeUndefined();
-    expect(state().activeChannel).toBe('chords');
+    expect(state().activeChannel).toBe('melody');
     redo();
     expect(state().synths[id].track).toBe('melody');
   });
 
   it('keep what they work on while another one is selected', () => {
     const verse = state().song.active.melody;
-    const id = addTrack('melody', { name: 'Two', content: {} })!;
+    const id = addTrack({
+      kind: 'melody',
+      name: 'Two',
+      sound: 'neon-lead',
+      pattern: { name: 'Two', content: {} },
+    })!;
     const two = state().song.active.melody;
     state().setMelody({ density: 0.11 });
     state().setActiveChannel('melody');
@@ -85,7 +99,7 @@ describe('added tracks', () => {
   it('let the upper chords lead and the lower ones fill their gaps', () => {
     const [lead] = clipsOn('chords');
     const bass = played('bass');
-    const id = addTrack('chords')!;
+    const id = addTrack({ kind: 'chords', name: 'Pad', sound: 'glass-pad' })!;
     commitClips([newClip(state().song.active.chords, 0, 32, id)]);
     expect(played('bass').map(([, midi]) => midi)).toEqual(
       bass.map(([, midi]) => midi),
@@ -110,19 +124,75 @@ describe('added tracks', () => {
     for (const part of [state().mix, state().synths, state().fxRack])
       expect(part).not.toHaveProperty(id);
     expect(state().activeChannel).toBe('bass');
-    removeTrack('bass');
-    expect(state().mix.bass).toBeTruthy();
+  });
+
+  it('are all removable, down to an empty project that is saved too', () => {
+    for (const { id } of tracksOf(state().song)) removeTrack(id);
+    expect(state().song.clips).toEqual([]);
+    expect(state().activeChannel).toBe('master');
+    newProject();
+    const read = () => {
+      const snapshot = extractSerializableState(state());
+      expect(deserializeLabState(serializeLabState(snapshot))).toEqual(snapshot);
+      expect(parseProject(JSON.stringify(makeProject(snapshot, 'x')))).toBeTruthy();
+    };
+    read();
+    for (const mode of ['song', 'section'] as const)
+      expect(compileTimeline(state(), mode).ticks.length).toBeGreaterThan(0);
+    const id = addCounter();
+    expect(tracksOf(state().song).map((t) => t.id)).toEqual([id]);
+    placePattern(state().song.active.melody);
+    expect(played(id)).toHaveLength(1);
+    buildSong();
+    expect(new Set(state().song.clips.map((c) => c.track))).toEqual(new Set([id]));
+    read();
+  });
+
+  it('take any sound, whatever they are written with', () => {
+    const id = addTrack({ kind: 'melody', name: 'Lo-Fi 808', sound: 'glide-808' })!;
+    expect(state().synths[id]).toMatchObject({ id: 'glide-808', track: 'melody' });
+    const clips = clipsOn('chords');
+    changeInstrument('chords', 'Neon Lead', 'neon-lead');
+    expect(state().synths.chords).toMatchObject({ id: 'neon-lead', track: 'chords' });
+    expect(tracksOf(state().song)[0].name).toBe('Neon Lead');
+    expect(clipsOn('chords')).toEqual(clips);
+    changeInstrument('drums', 'Techno', 'techno');
+    expect(state().drumKit).toBe('techno');
+    const snapshot = extractSerializableState(state());
+    expect(deserializeLabState(serializeLabState(snapshot))).toEqual(snapshot);
+  });
+
+  it('loop alone in Pattern mode', () => {
+    for (const { id, kind } of tracksOf(state().song)) {
+      const { ticks } = compileTimeline(state(), 'section', id);
+      const heard = new Set(ticks.flatMap((t) => t.notes.map((n) => n.trackId)));
+      for (const t of ticks) for (const d of t.drums) heard.add(d.track);
+      expect([...heard]).toEqual([id]);
+      if (kind === 'drums') expect(ticks).toHaveLength(32);
+    }
+    const file = new Midi(
+      buildSongMidi(state(), 'section', { only: 'bass' }).toArray(),
+    );
+    expect(file.tracks.map((t) => t.name)).toEqual(['Bass']);
+    state().setActiveChannel('bass');
+    state().setActiveChannel('mix');
+    expect(patternTrack(state())?.id).toBe('bass');
   });
 
   it('are saved whole, and rejected when they do not add up', () => {
-    const id = addTrack('drums', { name: 'Tops', content: {} })!;
+    const id = addTrack({
+      kind: 'drums',
+      name: 'Tops',
+      sound: 'house',
+      pattern: { name: 'Tops', content: {} },
+    })!;
     state().setDrumKit('techno', id);
     placePattern(state().song.active.drums);
     duplicateTrack('chords');
     const snapshot = extractSerializableState(state());
     expect(deserializeLabState(serializeLabState(snapshot))).toEqual(snapshot);
     const { song } = snapshot;
-    expect(song.tracks?.[0].kit).toBe('techno');
+    expect(song.tracks?.find((t) => t.id === id)?.kit).toBe('techno');
     expect(state().drumKit).toBe('lofi');
     const clip = song.clips.find((c) => c.track === id)!;
     for (const broken of [
